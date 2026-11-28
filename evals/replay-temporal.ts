@@ -2,7 +2,7 @@
 // laya-serve is asked about each one; no Claude call is made. See src/eval/replay.ts.
 //
 //   node evals/replay-temporal.ts [--cutoff <calls>] [--home ~/.neuromesh] [--out <labels.jsonl>] [--no-export]
-//                                 [--include-checks] [--repos <dir>] [--policy laya|progress] [--haiku-weight 0.1667] [--sonnet-weight 0.5] [--timeout 5000]
+//                                 [--include-checks] [--repos <dir>] [--policy laya|progress] [--cheap haiku|sonnet] [--escalate-to senior|expert] [--haiku-weight 0.1667] [--sonnet-weight 0.5] [--timeout 5000]
 //
 // --repos: a folder of <task>/ clones at branch `base` (the task's upstream start), for runs whose repository is gone.
 // Reads <home>/projects (run folders), <home>/evals/*/results.json and <home>/record/record.jsonl, and changes none of
@@ -43,7 +43,7 @@ async function main(): Promise<number> {
   const laya = new LayaClient({ ...layaConfig(), timeoutMs: positive(option("timeout"), 5000) });
   const weights = { ...DEFAULT_WEIGHTS, haiku: positive(option("haiku-weight"), DEFAULT_WEIGHTS.haiku), sonnet: positive(option("sonnet-weight"), DEFAULT_WEIGHTS.sonnet) };
   const history = loadHistory(home);
-  const { report, rows } = await replay(history.runs, history.skipped, { cutoff, ask: (text) => laya.decideRouting(text), weights, includeChecks: flag("include-checks"), policy: option("policy") === "progress" ? "progress" : "laya", ...(option("repos") ? { repos: option("repos")! } : {}) });
+  const { report, rows } = await replay(history.runs, history.skipped, { cutoff, ask: (text) => laya.decideRouting(text), weights, includeChecks: flag("include-checks"), policy: option("policy") === "progress" ? "progress" : "laya", ...(option("cheap") === "haiku" || option("cheap") === "sonnet" ? { cheap: option("cheap") as "haiku" | "sonnet" } : {}), ...(option("escalate-to") === "senior" ? { escalateTo: "senior" as const } : {}), ...(option("repos") ? { repos: option("repos")! } : {}) });
   console.log(formatReplay(report));
   if (!flag("no-export")) {
     const out = option("out") ?? join(home, "routing", "laya-labels.jsonl");

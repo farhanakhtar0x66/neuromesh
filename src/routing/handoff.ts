@@ -42,6 +42,8 @@ export interface CheapTurn {
   checks?: CheckResult[];
   /** Files the turn left changed (paths only; for counts and spread). */
   changedFiles?: string[];
+  /** [F143 progress-gate] Of those, the files that existed at the task's base (modified, not added). */
+  modifiedFiles?: string[];
   /** The turn stopped at its turn cap. */
   capped?: boolean;
 }

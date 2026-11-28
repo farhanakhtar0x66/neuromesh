@@ -43,6 +43,16 @@ On SWE-bench-Live alone, call 8: 17 against 15 at 87.0% (any-file edits: 16 at 8
 instead, 14 against 15 at 46.2%).
 On 15 to 20 issues a difference of one or two is noise; the saving is the finding, the quality is "the same".
 
+On Haiku's runs alone (115; `--cheap haiku`, the cheap model of both presets), call 8:
+
+| Solver for a task Haiku has not started changing | Resolved against solo Opus | Quota against solo Opus |
+| --- | --- | --- |
+| Opus (`temporal-claude`) | 21 against 20 (42 tasks) | 79.2% |
+| Sonnet (`temporal-sonnet`), Sonnet weighed 0.5 / 0.6 / 0.8 of Opus | 20 against 20 (38 tasks) | 43.3% / 47.9% / 57.1% |
+
+Sonnet's quota weight is assumed, not measured, hence the range. Against Sonnet: in the 11-19 trials it resolved 0 of
+the 3 issues that depend on cases the request only implies (Opus 3 of 3). The live comparison decides between them.
+
 ## The rule
 
 After the probe turn (8 model calls in `temporal-claude`):
@@ -60,8 +70,42 @@ collecting its answers next to outcomes. The replay: `node evals/replay-temporal
 
 ## Known limits
 
-- Bash commands that write files are not counted as edits (Claude Code edits through its tools; the replay did not
-  count them either).
+- Haiku edits through Claude Code's edit tools; Sonnet and Opus mostly through Bash (`python3 - <<EOF`, `sed -i`):
+  Opus's pint run made 25 Bash calls and no Edit. The engine therefore also counts a file that existed at the base and
+  is now modified, however it changed; a new file made by a command does not count (build and test artifacts). The
+  replay sees only tool calls, so its Sonnet samples read as "no edit" more often than they were; the figures above
+  hold for Haiku, the cheap model of `temporal-claude`.
 - On the easier suites, 11 of 71 Haiku passes had not edited by call 8 (long explorations of a big repository); the
   gate escalates them: wasted quota, not lost quality.
 - Tuned and judged on the same history; the live canary is the first out-of-sample check.
+
+## Outside evidence (read 2026-11-28)
+
+- Shi and Assunção, "Hard Issue, Weak Model, or Bad Run?" (arXiv 2611.08285): on SWE-bench Verified, trajectory-text
+  failure predictors (AUROC 0.62 at 20 steps) add nothing once issue difficulty and model identity are known; in a
+  repeated-run pilot, difficulty explained 53% of the variance in outcomes and run-to-run noise 42%. Read here: F143's
+  "no edit by call 8" is most likely a difficulty signal, which is what decides whether Opus is needed; and single runs
+  on 15 to 20 issues differ by noise, so the 4-issue canary is a smoke test, not a verdict.
+- Cim, Topcu and Kandemir, "Termination Lag" (arXiv 2611.14960): in solved runs, Claude Haiku 5.5 spent a median 54% of
+  its steps after its patch was already correct (mostly verifying); the patch broke afterwards in 1 to 8% of runs. A
+  stopping rule needs a proxy for "the fix is in place"; on SWE-bench-Live the checks available while working pass on
+  the seed already, so there is none yet. An open lever on the cheap path.
+- A timeout cascade (arXiv 2611.24324) escalates a small model's run on failure or timeout; F143 escalates earlier, on
+  no progress by a fixed call, which the history above supports for Haiku 5.5.
+
+## Live checks, in order (when Claude Code is signed in)
+
+Each step is cheap before the next costs more; stop at any surprise.
+
+1. **Hook and accounting (Haiku, a few calls).** The paused run in the scratch repository, or any tiny repository with a
+   noisy test: `NEUROMESH_ENABLE=lean-runner neuromesh run --preset solo-haiku "..."`. Pass: the Bash tool results in
+   the stream log carry lean-run's shortened output, and `tokens` has all five fields in the run record.
+2. **Prefix reuse (Haiku, 4 calls).** The same one-line request twice within a minute, with and without
+   `--exclude-dynamic-system-prompt-sections`: compare the first call's `cache_read_input_tokens`. In the saved runs the
+   first call re-created about 9k of its 14k tokens and that was 11 to 19% of a run's quota units; if the flag turns
+   most of it into reads across sessions, it becomes a feature for every Claude write turn.
+3. **The 4-issue canary on `temporal-claude`** (`~/.neuromesh/swe-live/subsets/canary4`): django-dbbackup-601 (the
+   replay keeps it on Haiku), intelmq-2632, pint-2194 and molecule-4534 (the replay sends them to Opus). Pass: F143
+   decides as the replay did, and resolved and quota are in line with solo Opus's runs on the same issues.
+4. **The same 4 on `temporal-sonnet`**, for the solver comparison.
+5. **all27 on the better of the two**, then `node evals/bench.ts --rollup` against swl-opus-1/2.

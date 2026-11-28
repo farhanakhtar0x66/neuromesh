@@ -346,13 +346,17 @@ export interface Sample {
 }
 
 /** A sample for every run made by Haiku or Sonnet alone; the reason for every run left out. */
-export function buildSamples(history: HistoricalRun[], cutoff: number, options: { tmpRoot?: string; weights?: QuotaWeights; repos?: string } = {}): { samples: Sample[]; skipped: Record<string, number> } {
+export function buildSamples(history: HistoricalRun[], cutoff: number, options: { tmpRoot?: string; weights?: QuotaWeights; repos?: string; cheap?: ModelTier } = {}): { samples: Sample[]; skipped: Record<string, number> } {
   const skipped: Record<string, number> = {};
   const skip = (why: string): void => void (skipped[why] = (skipped[why] ?? 0) + 1);
   const samples: Sample[] = [];
   for (const h of history) {
     if (h.tier === "mixed" || h.tier === "opus") {
       if (h.tier === "mixed") skip("ran on more than one model (its outcome is not the cheap model's)");
+      continue;
+    }
+    if (options.cheap && h.tier !== options.cheap) {
+      skip(`ran on ${h.tier}, not the cheap model asked for`);
       continue;
     }
     const turn = firstCheapTurn(h.state);
@@ -483,6 +487,8 @@ export interface ReplayOptions {
   includeChecks?: boolean;
   /** Which gate routes: Laya's (F139, the default) or F143's progress gate (Laya is then not asked). */
   policy?: "laya" | "progress";
+  /** Replay only the runs of this cheap model (the references for escalations are every run, as always). */
+  cheap?: ModelTier;
   /** With the progress gate: who takes a task the cheap model has not started changing (default the expert). */
   escalateTo?: "senior" | "expert";
   tmpRoot?: string;
@@ -494,7 +500,7 @@ const NOT_ASKED: LayaDecision = { status: "unavailable", route: "review", reason
 
 export async function replay(history: HistoricalRun[], loadSkipped: Record<string, number>, options: ReplayOptions): Promise<{ report: ReplayReport; asked: Asked[]; rows: LabelRow[] }> {
   const weights = options.weights ?? DEFAULT_WEIGHTS;
-  const built = buildSamples(history, options.cutoff, { tmpRoot: options.tmpRoot, weights, ...(options.repos ? { repos: options.repos } : {}) });
+  const built = buildSamples(history, options.cutoff, { tmpRoot: options.tmpRoot, weights, ...(options.repos ? { repos: options.repos } : {}), ...(options.cheap ? { cheap: options.cheap } : {}) });
   const skipped = { ...loadSkipped };
   for (const [k, v] of Object.entries(built.skipped)) skipped[k] = (skipped[k] ?? 0) + v;
   const asked: Asked[] = [];

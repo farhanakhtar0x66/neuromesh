@@ -512,7 +512,41 @@ test("progress gate: escalateTo senior sends a stalled task to Sonnet; laya-gate
   assert.equal(advice.action, "continue_cheap");
 });
 
+test("progress gate: a file changed through Bash (no edit tool) counts; a new untracked file alone does not", async () => {
+  const models: (string | undefined)[] = [];
+  const run = await runTemporal(coupledApp(), "make the store versioned", (req, i) => {
+    models.push(req.model);
+    if (i === 0) {
+      writeLog(req, [{ name: "Bash", input: { command: "python3 - <<'EOF'\np='src/store.js'; open(p,'w').write('x')\nEOF" } }]);
+      writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // half done\n");
+      writeFileSync(join(req.cwd, "reproduce.py"), "print(1)\n");
+      return { ...report("started"), capped: true, sessionId: "h1" };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return { ...report("done"), sessionId: "h1" };
+  }, laya.url, {}, loadPreset("temporal-claude"));
+  assert.equal(run.state.status, "finished", run.state.reason);
+  assert.deepEqual(models, [HAIKU, HAIKU], "the modified store.js is progress");
+  assert.deepEqual(run.state.tasks[0]!.temporal!.cheapTurns[0]!.modifiedFiles, ["src/store.js"]);
+
+  const after: (string | undefined)[] = [];
+  const onlyNew = await runTemporal(coupledApp(), "make the store versioned", (req) => {
+    after.push(req.model);
+    if (req.model === HAIKU) {
+      writeLog(req, [{ name: "Bash", input: { command: "echo x > notes.txt" } }]);
+      writeFileSync(join(req.cwd, "notes.txt"), "x\n");
+      return { ...report("searching"), capped: true, sessionId: "h1" };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("done");
+  }, laya.url, {}, loadPreset("temporal-claude"));
+  assert.equal(onlyNew.state.status, "finished", onlyNew.state.reason);
+  assert.deepEqual(after, [HAIKU, OPUS], "a new file made by a command is not progress");
+});
+
 test("progress gate pieces: edit tools only, finished turns judged by the checks", () => {
+  assert.equal(madeEdit([{ tools: [], modifiedFiles: ["tests/test_x.py"] }]), false, "a modified test is not progress");
+  assert.equal(madeEdit([{ tools: [], modifiedFiles: ["src/x.py"] }]), true);
   assert.ok(EDIT_TOOLS.test("Edit") && EDIT_TOOLS.test("Write") && EDIT_TOOLS.test("MultiEdit") && EDIT_TOOLS.test("NotebookEdit"));
   assert.ok(!EDIT_TOOLS.test("Bash") && !EDIT_TOOLS.test("Read") && !EDIT_TOOLS.test("EditFile"));
   assert.equal(madeEdit([{ tools: [{ name: "Read" }] }, { tools: [{ name: "Write" }] }]), true);

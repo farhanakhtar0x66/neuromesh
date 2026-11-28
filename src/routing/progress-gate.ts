@@ -24,17 +24,19 @@ export const TEST_PATH = /(^|[\\/])(tests?|testing|spec|specs|__tests__)[\\/]|(^
  * Did any of these turns change a file other than a test through an edit tool? Writing tests or a reproduction
  * first is still searching: on SWE-bench-Live the one Opus-solvable failure that an any-edit rule kept on Haiku
  * (a2a-python-414) had edited only a test file by call 8, while every Haiku pass had edited the code. An edit with no
- * path counts (the tool did change something).
+ * path counts (the tool did change something). In the engine, a file that existed at the base and now differs counts
+ * too, whatever changed it: Sonnet (and Opus) usually edit through Bash (`python3 - <<EOF`, `sed -i`), which no tool
+ * name shows. Files added since the base count only through an edit tool, so a build or test artifact is not progress.
  */
-export function madeEdit(turns: Pick<CheapTurn, "tools">[]): boolean {
-  return turns.some((t) => t.tools.some((c) => EDIT_TOOLS.test(c.name) && !(c.path && TEST_PATH.test(c.path))));
+export function madeEdit(turns: Pick<CheapTurn, "tools" | "modifiedFiles">[]): boolean {
+  return turns.some((t) => t.tools.some((c) => EDIT_TOOLS.test(c.name) && !(c.path && TEST_PATH.test(c.path))) || (t.modifiedFiles ?? []).some((p) => !TEST_PATH.test(p)));
 }
 
 /**
  * The gate. `finished`: the cheap turn ended on its own within the cap (its answer is in; the checks judge it).
  * Otherwise an edit keeps the work on the cheap model and no edit sends it to the expert.
  */
-export function progressGate(turns: Pick<CheapTurn, "tools" | "capped">[], tier = "the cheap model", escalateTo: "senior" | "expert" = "expert"): GateResult & { edited: boolean } {
+export function progressGate(turns: Pick<CheapTurn, "tools" | "capped" | "modifiedFiles">[], tier = "the cheap model", escalateTo: "senior" | "expert" = "expert"): GateResult & { edited: boolean } {
   const edited = madeEdit(turns);
   const finished = turns.length > 0 && turns.at(-1)!.capped !== true;
   if (finished) return { action: "continue_cheap", reason: `${tier} finished within its first turns`, conformalAuto: false, edited };

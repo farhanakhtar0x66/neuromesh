@@ -1,0 +1,41 @@
+{
+  "name": "temporal-sonnet",
+  "description": "Experimental (2026-11-28, F143): temporal-claude with Sonnet as the solver. Claude Haiku 5.5 high works the whole request for its first 8 model calls; if it has changed a file other than a test it finishes, otherwise every cheap edit is discarded and Claude Sonnet 5.5 high solves it in a clean room through the lean runner with only verified facts; Sonnet failing the checks falls back once to Opus 5.5 medium. Replayed on the owner's history with no model call: Haiku runs resolved 20 against solo Opus's 20 at about 43 to 57% of its quota (Sonnet weighed 0.5 to 0.8 of Opus; an estimate), against 21 at 79% when Opus takes them. Earlier trials: Sonnet missed the issues that depend on cases the request only implies (0 of 3 against Opus's 3). Not measured live.",
+  "mode": "solo",
+  "worker": {
+    "tier": "worker",
+    "backend": "claude",
+    "model": "claude-haiku-5-5",
+    "effort": "high"
+  },
+  "temporal": {
+    "cheap": {
+      "backend": "claude",
+      "model": "claude-haiku-5-5",
+      "effort": "high"
+    },
+    "senior": {
+      "backend": "claude",
+      "model": "claude-sonnet-5-5",
+      "effort": "high"
+    },
+    "expert": {
+      "backend": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "medium"
+    },
+    "probeMaxTurns": 8,
+    "trivialMaxTurns": 8,
+    "continueMaxTurns": 40,
+    "escalateTo": "senior"
+  },
+  "enable": [
+    "lean-runner",
+    "structural-probe",
+    "temporal-cascade",
+    "cleanroom-handoff",
+    "progress-gate"
+  ],
+  "repairs": 1,
+  "turnTimeoutMinutes": 40
+}

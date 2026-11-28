@@ -3922,7 +3922,10 @@ function cheapTurnOf(state: RunState, task: TaskState, result: AgentResult | und
     }
   }
   const changed = existsSync(task.worktree) ? snapshot(task.worktree, task.base!, task.prepared).files.map((f) => f.path) : [];
-  return { tools, calls: result?.usage.calls ?? attempt?.usage.calls, changedFiles: changed, capped: result?.capped };
+  // [F143 progress-gate] Files that existed at the base and now differ, however they were changed (an edit tool or a
+  // shell command; Sonnet usually edits through Bash). snapshot() has just staged everything, so the index is current.
+  const modified = changed.length > 0 ? (tryGit(task.worktree, "diff", "--cached", "--name-only", "--diff-filter=M", task.base!) ?? "").split("\n").filter(Boolean) : [];
+  return { tools, calls: result?.usage.calls ?? attempt?.usage.calls, changedFiles: changed, modifiedFiles: modified, capped: result?.capped };
 }
 
 /** One temporal turn on the task's folder. */
