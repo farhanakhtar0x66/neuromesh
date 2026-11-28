@@ -138,6 +138,9 @@ const PROTECTIVE = ["heal-worktree", "adapter-guard", "sync-before-checks", "lef
 const OPTIONAL = FEATURES.filter((f) => f.optional && !PROTECTIVE.includes(f.key)).map((f) => f.key);
 // Features that start other programs the harness does not model (a terminal recorder, package installs).
 const ALWAYS_OFF = ["screen-check"];
+// [F139 laya-gate] The harness keeps Laya's timeout at 500 ms, so its "late" sidecar (900 ms) still times out;
+// real runs default to 5 s (measured warm latency 0.36 to 0.44 s).
+process.env.NEUROMESH_LAYA_TIMEOUT_MS ??= "500";
 
 export async function runChaos(seed: number, options: ChaosOptions): Promise<ChaosResult> {
   let d = dice(seed);
@@ -655,7 +658,7 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
       : layaKind === "opus" ? { json: decide(false, true, false) }
       : layaKind === "abstain" ? { json: decide(true, false, true, { abstain: true }) }
       : layaKind === "review" ? { json: decide(true, false, true, { route: "review" }) }
-      : layaKind === "late" ? { json: decide(true, false, true), delayMs: 900 }
+      : layaKind === "late" ? { json: decide(true, false, true), delayMs: 900 } // past the harness's 500 ms timeout
       : layaKind === "http500" ? { status: 500, raw: "boom" }
       : { raw: "{not json" };
   }

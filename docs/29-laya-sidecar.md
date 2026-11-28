@@ -1,8 +1,25 @@
 # Laya as a local sidecar (F139)
 
 Built 2026-11-28, offline; the wire format was corrected the same day against laya's published HTTP API
-(`docs/http-api.md` and `README.md` in the laya repository). Laya is not installed on this machine, and nothing here
-has talked to a real `laya-serve` yet.
+(`docs/http-api.md` and `README.md` in the laya repository), then checked live the same day: laya 0.5.6 on
+Homebrew's Python 3.12.16 (Apple silicon), served by `scripts/laya-sidecar.sh start --agent`.
+
+## Verified live (2026-11-28)
+
+- **Python 3.10 or newer is required.** On macOS's own Python 3.9, `pip install 'laya[serve]'` quietly installs laya
+  0.3.4, which has no `laya-serve` and no conformal fields. `install` now picks a Python >= 3.10 (or installs 3.12
+  with uv or Homebrew), rebuilds a venv made with an older one, and fails unless `laya.__version__` >= 0.5.0.
+  `vegaml` 0.20.1 comes with it and is Apache-2.0 (its package metadata); vegaml-learn is not installed.
+- **First start** downloads the weights (`convaiinnovations/laya`, about 470 s here); later starts take about 25 s.
+  The wrapper runs two predictions before it listens, so `/health` answers only when the model is warm.
+- **Latency:** cold, 5.9 s for the first prediction; warm, 0.36 to 0.44 s per three-question request (0.54 s for the
+  first request after a warmed start). The client's default timeout is now 5 s (`NEUROMESH_LAYA_TIMEOUT_MS`).
+- **The reply** (`test/fixtures/laya-agent-0.5.6-systemone.json`, used by `test/laya.test.ts`): `answers` keyed by
+  id; each answer has `type`, `noul` (probability of yes), `probabilities` (`{"false", "true"}`), `confidence`,
+  `answer_confidence`, `prediction_set` (strings, `["false"]` or `["true"]`, two for undecided), `abstain`,
+  `unbound`, `route` (`auto` or `review`), `route_reason` ("conformal singleton, not abstaining"), `readout`,
+  `settle_steps` and `energy`. The parser reads `prediction_set`, `route`, `abstain` and `unbound`; the rest is
+  ignored. Uncalibrated (`"calibrated": false` on `/health`).
 
 ## What Neuromesh does with it
 

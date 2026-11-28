@@ -1001,6 +1001,11 @@ idle timeout, 10-second linger after a final event, one retry on network errors)
     `LAYA_PORT`. F136's output filter was already a PreToolUse `updatedInput` hook keeping the exit code (no change);
     its fresh session after 22 calls now lists the changes already on disk (`git diff --stat` and new files). Still
     not run against a real laya install; docs/29 has the curl smoke check to do first.
+79. **Laya sidecar running live (2026-11-28; F139).** laya 0.5.6 installed on Homebrew's Python 3.12 (macOS's
+    Python 3.9 had quietly given laya 0.3.4) and served as laya.Agent on 127.0.0.1:8787. Its replies carry every
+    conformal field (`route`, `abstain`, a singleton `prediction_set` of "true"/"false", `unbound`), and the client
+    parses them as is; a real reply is now a test fixture. Warm latency 0.36 to 0.44 s, cold 5.9 s: the client's
+    default timeout went from 500 ms to 5 s, and the wrapper warms up before it listens. Uncalibrated.
 
 ## Next steps
 

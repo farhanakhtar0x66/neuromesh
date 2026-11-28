@@ -2,12 +2,13 @@
 // No Laya, no model calls, no network beyond 127.0.0.1.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
 import { disable, enable, resetFeatures } from "../src/features.ts";
 import { LayaClient, ROUTING_QUESTIONS, layaConfig, parseLayaResponse } from "../src/routing/laya-client.ts";
-import type { LayaConfig, LayaDecision } from "../src/routing/laya-client.ts";
+import type { LayaAnswer, LayaConfig, LayaDecision } from "../src/routing/laya-client.ts";
 import { decisive, evaluateGate, hardOrUnclear } from "../src/routing/laya-policy.ts";
 import type { ProbeFacts } from "../src/routing/probe.ts";
 import { conformal, startMockLaya } from "./support/mock-laya.ts";
@@ -134,12 +135,10 @@ test("a reply slower than the timeout is unavailable, within about the timeout",
   assert.equal(evaluateGate(HARD, d).action, "escalate_opus");
 });
 
-test("the default timeout is 500 ms", async () => {
-  assert.equal(layaConfig({}).timeoutMs, 500);
-  const started = Date.now();
+test("the default timeout is 5 s: a reply at real laya.Agent speeds (0.4 s warm, 0.9 s here) is not cut off", async () => {
+  assert.equal(layaConfig({}).timeoutMs, 5000);
   const d = await ask({ json: answers(true, false, true), delayMs: 900 });
-  assert.equal(d.status, "unavailable");
-  assert.ok(Date.now() - started < 850);
+  assert.equal(d.status, "ok");
 });
 
 test("HTTP 500 is unavailable", async () => {
@@ -232,13 +231,13 @@ test("decisive needs auto, no abstention, one answer and a yes or no", () => {
 
 test("configuration comes from the environment, with safe defaults", () => {
   const d = layaConfig({});
-  assert.deepEqual([d.url, d.apiKey, d.timeoutMs, d.askPath, d.healthPath, d.legacyCalibrated], ["http://127.0.0.1:8787", undefined, 500, "/v1/systemone", "/health", false]);
+  assert.deepEqual([d.url, d.apiKey, d.timeoutMs, d.askPath, d.healthPath, d.legacyCalibrated], ["http://127.0.0.1:8787", undefined, 5000, "/v1/systemone", "/health", false]);
   assert.equal(d.minConfidence, undefined);
   assert.equal(layaConfig({ NEUROMESH_LAYA_MIN_CONFIDENCE: "0.8" }).minConfidence, 0.8);
   assert.equal(layaConfig({ NEUROMESH_LAYA_MIN_CONFIDENCE: "2" }).minConfidence, undefined, "outside 0 to 1 is ignored");
   const c = layaConfig({ NEUROMESH_LAYA_URL: "http://127.0.0.1:9000/", NEUROMESH_LAYA_API_KEY: "k", NEUROMESH_LAYA_TIMEOUT_MS: "250", NEUROMESH_LAYA_ASK_PATH: "/ask" });
   assert.deepEqual([c.url, c.apiKey, c.timeoutMs, c.askPath], ["http://127.0.0.1:9000", "k", 250, "/ask"]);
-  assert.equal(layaConfig({ NEUROMESH_LAYA_TIMEOUT_MS: "nonsense" }).timeoutMs, 500);
+  assert.equal(layaConfig({ NEUROMESH_LAYA_TIMEOUT_MS: "nonsense" }).timeoutMs, 5000);
 });
 
 test("license boundary: no runtime dependency, and nothing in src names vegaml-learn", async () => {
@@ -293,4 +292,26 @@ test("laya.Agent's conformal answer: a one-answer prediction set is the answer, 
   const body = { answers: Object.fromEntries(ROUTING_QUESTIONS.map((q) => [q.id, { type: "noul", noul: 0.4, route: "auto", abstain: false, prediction_set: ["yes"], unbound: false }])) };
   const d = parseLayaResponse(body, { legacyCalibrated: false });
   assert.ok(d.status === "ok" && ROUTING_QUESTIONS.every((q) => d.answers[q.id].value === true && d.answers[q.id].conformal));
+});
+
+// The exact reply of laya.Agent 0.5.6 (scripts/laya-agent-server.py, Apple silicon, 2026-11-28) to the three routing
+// questions about a coupled async scheduler with failing tests: every answer auto, a singleton prediction set of
+// the strings "true"/"false", noul the probability of yes, unbound false.
+test("a real laya.Agent 0.5.6 reply parses as conformal and the gate acts on it", async () => {
+  const body = JSON.parse(readFileSync(new URL("./fixtures/laya-agent-0.5.6-systemone.json", import.meta.url), "utf8"));
+  const d = parseLayaResponse(body, { legacyCalibrated: false });
+  assert.equal(d.status, "ok");
+  if (d.status !== "ok") return;
+  for (const q of ROUTING_QUESTIONS) {
+    const answer: LayaAnswer = d.answers[q.id];
+    assert.deepEqual([answer.value, answer.route, answer.abstain, answer.predictionSet, answer.unbound, answer.conformal], [false, "auto", false, ["false"], false, true], q.id);
+  }
+  // Will not resolve, nothing implied: the senior takes it, decided by Laya (not the probe's caution).
+  const g = evaluateGate(HARD, d);
+  assert.equal(g.action, "escalate_sonnet");
+  assert.equal(g.conformalAuto, true);
+  // Through the same client the engine uses.
+  laya.reply = { json: body };
+  const live = await new LayaClient({ ...layaConfig({}), url: laya.url }).decideRouting("state");
+  assert.equal(evaluateGate(HARD, live).action, "escalate_sonnet");
 });

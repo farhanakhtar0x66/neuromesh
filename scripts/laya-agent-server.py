@@ -31,6 +31,13 @@ calibration = os.environ.get("NEUROMESH_LAYA_CALIBRATION")
 if calibration:
     agent.load_calibration(calibration)
 
+# Warm up before listening: on this Mac (Apple silicon, laya 0.5.6) the first predict took 5.9 s and the next
+# ones 0.36 to 0.44 s. /health answers only once this is done, so no real request pays the cold start.
+WARM_STATE = "A small repository; the request names one function in one file."
+WARM_QUESTIONS = {"warm": {"type": "noul", "instructions": "Is this a small edit?"}}
+for _ in range(2):
+    agent.predict(WARM_STATE, WARM_QUESTIONS)
+
 
 def plain(value):
     """JSON for whatever the agent returns: mappings, sequences, numpy values, small objects."""

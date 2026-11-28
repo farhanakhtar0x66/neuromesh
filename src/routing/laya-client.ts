@@ -85,7 +85,9 @@ export function layaConfig(env: NodeJS.ProcessEnv = process.env): LayaConfig {
   return {
     url: (env.NEUROMESH_LAYA_URL || "http://127.0.0.1:8787").replace(/\/+$/, ""),
     apiKey: env.NEUROMESH_LAYA_API_KEY || undefined,
-    timeoutMs: positive(env.NEUROMESH_LAYA_TIMEOUT_MS, 500),
+    // Measured with laya.Agent 0.5.6 on Apple silicon (2026-11-28): 0.36 to 0.44 s warm, 5.9 s cold (the wrapper
+    // warms up before it listens). 5 s is over ten times the warm time; still configurable.
+    timeoutMs: positive(env.NEUROMESH_LAYA_TIMEOUT_MS, 5000),
     healthPath: env.NEUROMESH_LAYA_HEALTH_PATH || "/health",
     askPath: env.NEUROMESH_LAYA_ASK_PATH || "/v1/systemone",
     legacyCalibrated: env.NEUROMESH_LAYA_LEGACY_CALIBRATED === "1",
