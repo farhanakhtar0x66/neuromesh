@@ -1006,6 +1006,16 @@ idle timeout, 10-second linger after a final event, one retry on network errors)
     conformal field (`route`, `abstain`, a singleton `prediction_set` of "true"/"false", `unbound`), and the client
     parses them as is; a real reply is now a test fixture. Warm latency 0.36 to 0.44 s, cold 5.9 s: the client's
     default timeout went from 500 ms to 5 s, and the wrapper warms up before it listens. Uncalibrated.
+80. **The progress gate replaces Laya's routing in temporal-claude (2026-11-28; F143, docs/30).** With the run
+    folders restored from the old Mac (run.json keeps absolute log paths; the replay now finds a log inside the run's
+    own folder) and the 31 SWE-bench-Live repositories fetched at their base commits (`--repos`), F142's replay scored
+    139 cheap runs. Uncalibrated Laya escalated all 139 (calibration fits temperatures only and cannot flip an answer).
+    Pre-run facts do not separate Haiku's SWE-bench-Live passes from its failures (AUC 0.41 to 0.57); whether Haiku has
+    edited a file by call 8 does (0.79). F143 routes on it: no edit to a non-test file by call 8 goes to Opus's clean
+    room, an edit stays on Haiku for 40 more turns. Replayed: 28 resolved against solo Opus's 26 at about 83% of its
+    quota (estimate, 59 tasks; SWE-bench-Live alone 17 against 15 at 87%; to Sonnet instead 14 against 15 at 46%). `temporal-claude` now
+    runs F143 with an 8-call probe; Laya is advice only (`--enable laya-gate`). The fault harness drives it in two of
+    five temporal runs with a rule that a capped task with no edit never stays cheap. Not measured live.
 
 ## Next steps
 

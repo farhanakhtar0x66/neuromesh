@@ -175,6 +175,12 @@ export function validatePreset(raw: unknown, file: string): Preset {
   };
 }
 
+/** [F143 progress-gate] */
+function escalateTo(v: unknown, file: string): "senior" | "expert" {
+  if (v === "senior" || v === "expert") return v;
+  throw new Error(`Preset ${file}: temporal escalateTo must be "senior" or "expert"`);
+}
+
 /** [F140 temporal-cascade] */
 function temporalConfig(raw: unknown, file: string): TemporalConfig {
   if (typeof raw !== "object" || raw === null) throw new Error(`Preset ${file}: temporal must be an object`);
@@ -196,6 +202,7 @@ function temporalConfig(raw: unknown, file: string): TemporalConfig {
     probeMaxTurns: turns(t.probeMaxTurns, "probeMaxTurns", 4),
     trivialMaxTurns: turns(t.trivialMaxTurns, "trivialMaxTurns", 6),
     continueMaxTurns: turns(t.continueMaxTurns, "continueMaxTurns", 6),
+    ...(t.escalateTo === undefined ? {} : { escalateTo: escalateTo(t.escalateTo, file) }),
   };
 }
 

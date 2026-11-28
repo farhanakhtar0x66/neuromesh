@@ -17,7 +17,9 @@ import type { EngineContext } from "../src/engine/run.ts";
 import { loadState } from "../src/engine/store.ts";
 import type { NeuromeshEvent } from "../src/engine/store.ts";
 import type { RunState } from "../src/engine/types.ts";
-import { loadPreset } from "../src/presets/presets.ts";
+import { loadPreset, validatePreset } from "../src/presets/presets.ts";
+import type { Preset } from "../src/presets/presets.ts";
+import { EDIT_TOOLS, PROGRESS_CAP, TEST_PATH, madeEdit, progressGate } from "../src/routing/progress-gate.ts";
 import { MAX_DIGEST_TOKENS, buildCleanRoomFactsPacket, buildTrajectoryDigest, framePointers, parseTrajectory } from "../src/routing/handoff.ts";
 import type { CheapTurn } from "../src/routing/handoff.ts";
 import { estimateTokens } from "../src/routing/probe.ts";
@@ -94,11 +96,21 @@ const HAIKU = "claude-haiku-5-5";
 const SONNET = "claude-sonnet-5-5";
 const OPUS = "claude-opus-5-5";
 
-async function runTemporal(dir: string, prompt: string, script: (req: AgentRequest, i: number) => Partial<AgentResult>, layaUrl: string, extra: Partial<EngineContext> = {}) {
+/** temporal-claude as F140 first built it: Laya's gate routes, a 4-turn probe, 6 more cheap turns (F143 off). */
+function layaPreset(): Preset {
+  const p = loadPreset("temporal-claude");
+  return {
+    ...p,
+    enable: ["lean-runner", "structural-probe", "laya-gate", "temporal-cascade", "cleanroom-handoff"],
+    temporal: { ...p.temporal!, probeMaxTurns: 4, trivialMaxTurns: 6, continueMaxTurns: 6, escalateTo: undefined },
+  };
+}
+
+async function runTemporal(dir: string, prompt: string, script: (req: AgentRequest, i: number) => Partial<AgentResult>, layaUrl: string, extra: Partial<EngineContext> = {}, preset: Preset = layaPreset()) {
   const events: NeuromeshEvent[] = [];
   const fake = createFakeBackend(script as never, "claude");
   const ctx: EngineContext = { home: join(scratch, `home-${++counter}`), backends: { claude: fake }, onEvent: (e) => events.push(e), turnTimeoutMs: 10_000, layaUrl, ...extra };
-  const state = await startRun({ cwd: dir, prompt, preset: loadPreset("temporal-claude") }, ctx);
+  const state = await startRun({ cwd: dir, prompt, preset }, ctx);
   return { state, fake, events, ctx };
 }
 
@@ -395,4 +407,131 @@ test("the Claude adapter caps turns with --max-turns and reads error_max_turns a
   assert.equal(r.stop, "done");
   assert.equal(r.capped, true);
   assert.equal(r.sessionId, "s9");
+});
+
+// ---------------------------------------------------------------------------
+// [F143 progress-gate] temporal-claude as shipped: route by what Haiku did by its 8th call.
+
+const edits = (cwd: string, n: number) => Array.from({ length: n }, (_, i) => ({ name: "Read", input: { file_path: join(cwd, `src/cart.js`), i } }));
+
+test("progress gate: no edit by the cap sends the task to Opus in a clean room, without asking Laya", async () => {
+  laya.requests.length = 0;
+  const seen: { model?: string; maxTurns?: number; poison: boolean; prompt: string }[] = [];
+  const run = await runTemporal(coupledApp(), "the app sometimes shows stale data after a refresh, make it more robust", (req) => {
+    seen.push({ model: req.model, maxTurns: req.maxTurns, poison: existsSync(join(req.cwd, "poison.js")), prompt: req.prompt });
+    if (req.model === HAIKU) {
+      writeLog(req, [...edits(req.cwd, 6), { name: "Bash", input: { command: "node check.js" }, error: true }]);
+      writeFileSync(join(req.cwd, "poison.js"), `// ${POISON}\n`);
+      return { ...report(CHEAP_TEXT), capped: true, sessionId: "h1", usage: { calls: 8 } };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("versioned the store");
+  }, laya.url, {}, loadPreset("temporal-claude"));
+  assert.equal(run.state.status, "finished", run.state.reason);
+  assert.deepEqual(seen.map((s) => s.model), [HAIKU, OPUS]);
+  assert.equal(seen[0]!.maxTurns, PROGRESS_CAP);
+  assert.equal(seen[1]!.poison, false, "the cheap work was discarded");
+  assert.ok(!seen[1]!.prompt.includes("CHEAP"));
+  const t = run.state.tasks[0]!.temporal!;
+  assert.equal(t.action, "escalate_opus");
+  assert.equal(t.laya, "skipped");
+  assert.equal(laya.requests.length, 0, "Laya is not asked while laya-gate is off");
+  const decided = run.events.find((e) => e.type === "progress.decided")!;
+  assert.equal(decided.feature, "F143");
+  assert.equal(decided.edited, false);
+  assert.equal(decided.finished, false);
+});
+
+test("progress gate: an edit by the cap keeps Haiku, which resumes its own session with the long cap", async () => {
+  const calls: { model?: string; resume?: string; maxTurns?: number }[] = [];
+  const run = await runTemporal(coupledApp(), "make the store versioned", (req, i) => {
+    calls.push({ model: req.model, resume: req.resumeSessionId, maxTurns: req.maxTurns });
+    if (i === 0) {
+      writeLog(req, [...edits(req.cwd, 3), { name: "Edit", input: { file_path: join(req.cwd, "src/store.js") } }]);
+      writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // half done\n");
+      return { ...report("started"), capped: true, sessionId: "h1" };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return { ...report("done"), sessionId: "h1" };
+  }, laya.url, {}, loadPreset("temporal-claude"));
+  assert.equal(run.state.status, "finished", run.state.reason);
+  assert.deepEqual(calls, [
+    { model: HAIKU, resume: undefined, maxTurns: PROGRESS_CAP },
+    { model: HAIKU, resume: "h1", maxTurns: 40 },
+  ]);
+  const t = run.state.tasks[0]!.temporal!;
+  assert.equal(t.action, "continue_cheap");
+  assert.equal(t.resets, 0);
+  assert.match(diffOf(run.state), /versioned/);
+});
+
+test("progress gate: a probe that finishes with passing checks is kept; one that changed nothing goes on", async () => {
+  const kept = await runTemporal(coupledApp(), "make the store versioned", (req) => {
+    writeLog(req, [{ name: "Edit", input: { file_path: join(req.cwd, "src/store.js") } }]);
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("done");
+  }, laya.url, {}, loadPreset("temporal-claude"));
+  assert.equal(kept.state.status, "finished", kept.state.reason);
+  assert.equal(kept.fake.calls.length, 1, "Haiku alone");
+
+  const models: (string | undefined)[] = [];
+  const gaveUp = await runTemporal(coupledApp(), "make the store versioned", (req) => {
+    models.push(req.model);
+    if (req.model === HAIKU) {
+      writeLog(req, [{ name: "Read", input: { file_path: join(req.cwd, "src/store.js") } }]);
+      return report("nothing to do");
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("done");
+  }, laya.url, {}, loadPreset("temporal-claude"));
+  assert.equal(gaveUp.state.status, "finished", gaveUp.state.reason);
+  assert.deepEqual(models, [HAIKU, OPUS]);
+  assert.match(gaveUp.state.tasks[0]!.temporal!.reason ?? "", /without changing any file/);
+});
+
+test("progress gate: escalateTo senior sends a stalled task to Sonnet; laya-gate on is logged as advice only", async () => {
+  laya.reply = { json: answers(true, false, true) };
+  laya.requests.length = 0;
+  const p = loadPreset("temporal-claude");
+  const preset: Preset = { ...p, enable: [...(p.enable ?? []), "laya-gate"], temporal: { ...p.temporal!, escalateTo: "senior" } };
+  const models: (string | undefined)[] = [];
+  const run = await runTemporal(coupledApp(), "make the store versioned", (req) => {
+    models.push(req.model);
+    if (req.model === HAIKU) {
+      writeLog(req, edits(req.cwd, 8));
+      return { ...report("searching"), capped: true, sessionId: "h1" };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("done");
+  }, laya.url, {}, preset);
+  assert.equal(run.state.status, "finished", run.state.reason);
+  assert.deepEqual(models, [HAIKU, SONNET], "Laya said continue_cheap; the progress gate routes anyway");
+  assert.equal(laya.requests.length, 1);
+  const advice = run.events.find((e) => e.type === "laya.decided")!;
+  assert.equal(advice.advisory, true);
+  assert.equal(advice.action, "continue_cheap");
+});
+
+test("progress gate pieces: edit tools only, finished turns judged by the checks", () => {
+  assert.ok(EDIT_TOOLS.test("Edit") && EDIT_TOOLS.test("Write") && EDIT_TOOLS.test("MultiEdit") && EDIT_TOOLS.test("NotebookEdit"));
+  assert.ok(!EDIT_TOOLS.test("Bash") && !EDIT_TOOLS.test("Read") && !EDIT_TOOLS.test("EditFile"));
+  assert.equal(madeEdit([{ tools: [{ name: "Read" }] }, { tools: [{ name: "Write" }] }]), true);
+  assert.equal(madeEdit([]), false);
+  // Writing tests or a reproduction first is still searching.
+  assert.equal(madeEdit([{ tools: [{ name: "Edit", path: "tests/server/test_integration.py" }, { name: "Write", path: "src/pkg/conftest.py" }] }]), false);
+  assert.equal(madeEdit([{ tools: [{ name: "Edit", path: "tests/test_a.py" }, { name: "Edit", path: "src/pkg/core.py" }] }]), true);
+  for (const p of ["tests/test_a.py", "src/a_test.go", "a.test.ts", "b.spec.js", "spec/x_spec.rb", "app/tests.py", "__tests__/x.js"]) assert.ok(TEST_PATH.test(p), p);
+  for (const p of ["src/latest.py", "contest.py", "src/testing_utils.py", "attr/_make.py", "manifest.json"]) assert.ok(!TEST_PATH.test(p), p);
+  assert.equal(progressGate([{ tools: [{ name: "Read" }], capped: true }]).action, "escalate_opus");
+  assert.equal(progressGate([{ tools: [{ name: "Read" }], capped: true }], "Haiku", "senior").action, "escalate_sonnet");
+  assert.equal(progressGate([{ tools: [{ name: "Edit" }], capped: true }]).action, "continue_cheap");
+  assert.equal(progressGate([{ tools: [], capped: false }]).action, "continue_cheap", "finished: the checks decide");
+  assert.equal(progressGate([]).action, "escalate_opus", "no turn at all is no progress");
+});
+
+test("a preset's temporal escalateTo must be senior or expert", () => {
+  const p = JSON.parse(readFileSync(new URL("../presets/temporal-claude.json", import.meta.url), "utf8"));
+  assert.equal(validatePreset(p, "temporal-claude.json").temporal?.escalateTo, "expert");
+  p.temporal.escalateTo = "opus";
+  assert.throws(() => validatePreset(p, "bad.json"), /escalateTo must be "senior" or "expert"/);
 });

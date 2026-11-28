@@ -179,6 +179,11 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
   const withTemporal = temporalDice.chance(0.25) && !withLead;
   const layaKind = temporalDice.weighted({ cheap: 2, sonnet: 2, opus: 2, abstain: 1, review: 1, late: 1, http500: 1, garbage: 1, offline: 1.5 });
   const temporalCaps = { probeMaxTurns: temporalDice.int(1, 4), trivialMaxTurns: temporalDice.int(2, 6), continueMaxTurns: temporalDice.int(1, 6) };
+  // [F143 progress-gate] Two in five temporal runs route by the cheap model's progress (to the senior or the expert),
+  // half of them with Laya still asked as advice; the cheap model's stream log shows an edit or only reads.
+  const withProgress = withTemporal && temporalDice.chance(0.4);
+  const progressAdvice = withProgress && temporalDice.chance(0.5);
+  const escalateTo = temporalDice.chance(0.5) ? ("senior" as const) : ("expert" as const);
   // [F12 context-packet] [F100 start-here] A fifth of the repositories track a link to a folder and a broken link, which
   // git ls-files lists as paths, as it does a submodule (ansible__molecule-4534: both features crashed with EISDIR). Own dice.
   const awkwardPaths = dice(seed + 2_222_221).chance(0.2);
@@ -242,7 +247,7 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
     description: "",
     mode: ((m: "solo" | "team") => (withLead ? "team" : withTemporal ? "solo" : m))(d.pick(["solo", "team", "team"] as const)),
     // [F140 temporal-cascade]
-    temporal: withTemporal ? { cheap: { backend: "fake", model: "t-cheap", tier: "worker" }, senior: { backend: "fake", model: "t-senior", tier: "worker" }, expert: EXPERT, ...temporalCaps } : undefined,
+    temporal: withTemporal ? { cheap: { backend: "fake", model: "t-cheap", tier: "worker" }, senior: { backend: "fake", model: "t-senior", tier: "worker" }, expert: EXPERT, ...temporalCaps, ...(withProgress ? { escalateTo } : {}) } : undefined,
     roles,
     repairs: d.int(0, 2),
     maxTasks: d.int(2, 5),
@@ -263,7 +268,7 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
     expertBudget: d.chance(0.1) ? d.pick([2_000, 50_000]) : undefined,
     disable: off,
     // [F101 blind-tests] Off by default since 2026-11-17, so the harness switches it on to keep exercising its code (a disable still wins).
-    enable: ["blind-tests", "reproduce-first", ...(withLean ? ["lean-runner"] : []), ...(withProbe ? ["structural-probe"] : []), ...(withTemporal ? ["temporal-cascade", "cleanroom-handoff", "laya-gate", "structural-probe", "lean-runner"] : [])],
+    enable: ["blind-tests", "reproduce-first", ...(withLean ? ["lean-runner"] : []), ...(withProbe ? ["structural-probe"] : []), ...(withTemporal ? ["temporal-cascade", "cleanroom-handoff", "structural-probe", "lean-runner", ...(!withProgress || progressAdvice ? ["laya-gate"] : []), ...(withProgress ? ["progress-gate"] : [])] : [])],
     quotaShift,
     // [F80-F88 the routing cascade] In a third of the runs, with its own dice (older seeds keep their scenario).
     gruntLadder: gruntRungs > 0 ? Array.from({ length: gruntRungs }, (_, i) => ({ backend: "fake", model: `grunt-${i + 1}`, tier: "worker" as const })) : undefined,
@@ -345,6 +350,8 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
 
   const calls: AgentRequest[] = [];
   const temporalLeaks: string[] = [];
+  /** [F143 progress-gate] Each cheap turn's log, and whether it shows an edit. */
+  const cheapLogs = new Map<string, boolean>();
   let aborter = new AbortController();
   let runaway = false;
   // [F82 grunt-tier] A grunt must never be asked to judge itself.
@@ -620,6 +627,18 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
         if (request.prompt.includes(CHEAP_DIAGNOSIS) || (request.appendSystemPrompt ?? "").includes(CHEAP_DIAGNOSIS)) temporalLeaks.push(`the cheap model's diagnosis reached ${request.model}`);
       }
       if (withTemporal && request.model === "t-cheap" && request.access === "write" && temporalDice.chance(0.6)) put(request.cwd, "temporal-poison.txt", TEMPORAL_POISON);
+      // [F143 progress-gate] The cheap turn's stream log: reads, and an edit half the time.
+      if (withTemporal && request.model === "t-cheap" && request.logPath) {
+        const tools = [{ name: "Read", input: { file_path: join(request.cwd, "a.txt") } }, ...(temporalDice.chance(0.5) ? [{ name: "Edit", input: { file_path: join(request.cwd, "a.txt") } }] : [])];
+        const lines = tools.map((t, i) => JSON.stringify({ type: "assistant", message: { id: `c${index}-${i}`, content: [{ type: "tool_use", id: `t${index}-${i}`, name: t.name, input: t.input }] } }));
+        try {
+          mkdirSync(dirname(request.logPath), { recursive: true });
+          writeFileSync(request.logPath, lines.join("\n") + "\n");
+          cheapLogs.set(request.logPath, tools.some((t) => t.name === "Edit"));
+        } catch {
+          // A damaged folder: the turn has no log, which the engine must also survive.
+        }
+      }
       // [F137 cache-accounting] [F136 lean-runner] A call count on every turn, so the lean runner's fresh-session rule is taken.
       const base = (partial: Partial<AgentResult>): AgentResult => {
         const out: AgentResult = { stop: "done", finalText: "", usage: { calls: ((index * 7) % 30) + 1 }, exitCode: 0, sessionId: `fake-${index}`, model: request.model, ...partial, durationMs: Date.now() - t };
@@ -753,12 +772,24 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
     // [F12 context-packet] [F100 start-here] A folder or a broken link listed by git is skipped, never read as a file.
     for (const f of state.featureErrors ?? []) if (/EISDIR/.test(f.message)) broke(`${f.id} ${f.key} read a folder as a file: ${f.message.slice(0, 120)}`);
     // [F140 temporal-cascade] The cheap model's edits and reasoning never reach an escalated solver, nor its result.
-    for (const leak of temporalLeaks) broke(leak);
     const temporal = state.tasks[0]?.temporal;
+    // Work accepted on the cheap model (continue_cheap) is the task's work from then on: a reviewer's or the repair
+    // ladder's expert fixing it in place is the cascade working, not a clean room leaking. Every escalation, a
+    // failed cheap continuation included, sets an escalate action first.
+    if (temporal?.action !== "continue_cheap") for (const leak of temporalLeaks) broke(leak);
     if (temporal) {
       if (temporal.resets > 2) broke(`the temporal task was reset ${temporal.resets} times`);
       if (temporal.resets > 0 && state.status === "finished" && existsSync(join(state.dir, "diff.patch")) && readFileSync(join(state.dir, "diff.patch"), "utf8").includes(TEMPORAL_POISON)) broke("an escalated temporal run kept the cheap model's edits");
-      if (temporal.action === "continue_cheap" && temporal.laya !== "ok") broke("the gate kept a task on the cheap model without a decisive Laya answer");
+      if (temporal.action === "continue_cheap" && temporal.laya !== "ok" && !withProgress) broke("the gate kept a task on the cheap model without a decisive Laya answer");
+      // [F143 progress-gate] Kept cheap only on an edit in the cheap turns' logs, or a probe that ended on its own,
+      // judged on what the gate saw when it decided (a repair turn after it may itself be capped).
+      for (const e of events) {
+        if (e.type !== "progress.decided" || e.action !== "continue_cheap") continue;
+        if (e.edited !== true && e.finished !== true) broke("the progress gate kept a capped task on the cheap model that changed no file");
+        const logged = temporal.cheapTurns.some((c) => c.tools.some((t) => t.name === "Edit"));
+        if (e.edited === true && !logged) broke("the progress gate saw an edit that no cheap turn's log shows");
+      }
+      if (withProgress && temporal.laya === "ok") broke("under the progress gate Laya routed the task");
     }
     // [F138 structural-probe] The probe never throws and never overruns: when on, it is there, within its deadline.
     if (state.features?.includes("structural-probe")) {
@@ -1061,7 +1092,8 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
   }
   // [F140 temporal-cascade]
   for (const e of events) {
-    if (e.type === "laya.decided") seen.add(`temporal ${String(e.action)}${e.status === "ok" ? "" : " (laya unavailable)"}`);
+    if (e.type === "laya.decided") seen.add(`temporal ${String(e.action)}${e.status === "ok" ? "" : " (laya unavailable)"}${e.advisory ? " (advice)" : ""}`);
+    if (e.type === "progress.decided") seen.add(`progress ${String(e.action)}${e.edited ? " (edited)" : ""}`);
     if (e.type === "temporal.stage" && e.stage === "cleanroom_reset_done") seen.add("temporal clean room");
   }
   await laya?.close();

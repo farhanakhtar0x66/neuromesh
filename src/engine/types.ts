@@ -180,6 +180,8 @@ export interface TemporalConfig {
   trivialMaxTurns: number;
   /** More turns for the cheap model when Laya says it will finish. */
   continueMaxTurns: number;
+  /** [F143 progress-gate] Who takes a task the cheap model has not started changing: the expert (default) or the senior. */
+  escalateTo?: "senior" | "expert";
 }
 
 /** [F140 temporal-cascade] A temporal task's progress. */

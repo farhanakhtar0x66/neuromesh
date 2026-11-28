@@ -133,6 +133,7 @@ import { sumTokenFields, tokenFields } from "../usage/tokens.ts";
 import type { TokenFields } from "../usage/tokens.ts";
 import { LayaClient, layaConfig } from "../routing/laya-client.ts";
 import { evaluateGate } from "../routing/laya-policy.ts";
+import { progressGate } from "../routing/progress-gate.ts";
 import { buildCleanRoomFactsPacket, buildTrajectoryDigest, parseTrajectory, temporalStateText } from "../routing/handoff.ts";
 import type { CheapTurn } from "../routing/handoff.ts";
 import { isLean, leanBackendOptions, leanFreshDue, leanFreshPrompt, leanTaskPrompt, sessionCalls } from "./lean-runner.ts";
@@ -4045,6 +4046,36 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
       if (clean && easy && !greenStart) return merge("the cheap probe's change passes the checks and the work is trivial or mechanical; accepted without Laya.");
       const digest = optional(run, "cleanroom-handoff", "", () => buildTrajectoryDigest(probe, t.cheapTurns, state.baseline));
       const text = temporalStateText(state.probe?.layaStateText, digest);
+      // [F143 progress-gate] Route by what the cheap model has done: an edit keeps it, none sends the task on.
+      // Laya, when on, is still asked, for the record only (its answer is logged as advice and routes nothing).
+      if (isOn("progress-gate")) {
+        const pg = optional(run, "progress-gate", undefined, () => progressGate(t.cheapTurns, "the cheap model", cfg.escalateTo ?? "expert"));
+        if (pg) {
+          if (isOn("laya-gate")) {
+            const advice = await optionalAsync(run, "laya-gate", { status: "unavailable" as const, route: "review" as const, reason: "F139 failed", ms: 0 }, () => layaFor(run).decideRouting(text));
+            const g = evaluateGate(probe, advice, { tier: "the cheap model" });
+            log.emit("laya.decided", { feature: "F139", task: task.id, status: advice.status, action: g.action, conformalAuto: g.conformalAuto, ms: advice.ms, advisory: true });
+          }
+          t.laya = "skipped";
+          t.action = pg.action;
+          t.reason = pg.reason;
+          t.conformalAuto = false;
+          const finished = t.cheapTurns.at(-1)?.capped !== true;
+          log.emit("progress.decided", { feature: "F143", task: task.id, action: pg.action, edited: pg.edited, finished, calls: t.cheapTurns.at(-1)?.calls ?? null });
+          if (pg.action === "continue_cheap") {
+            if (clean) return merge(`the cheap model's change passes the checks (${pg.reason}).`);
+            if (state.checks.length === 0 && !empty && finished) return merge(`the cheap model finished and changed files (${pg.reason}); the project has no checks.`);
+            // Finished with nothing changed: it gave up or found nothing to do; the expert looks.
+            if (finished && empty) {
+              const stop = escalate(cfg.escalateTo === "senior" ? "escalate_sonnet" : "escalate_opus", "the cheap model finished without changing any file");
+              if (stop) return stop.stop;
+              continue;
+            }
+          }
+          go("laya_decided", { action: pg.action, laya: t.laya, gate: "F143" });
+          continue;
+        }
+      }
       const decision = isOn("laya-gate") ? await optionalAsync(run, "laya-gate", { status: "unavailable" as const, route: "review" as const, reason: "F139 failed", ms: 0 }, () => layaFor(run).decideRouting(text)) : { status: "unavailable" as const, route: "review" as const, reason: "F139 laya-gate is off", ms: 0 };
       const gate = evaluateGate(probe, decision, { tier: "the cheap model" });
       t.laya = decision.status === "ok" ? "ok" : "unavailable";

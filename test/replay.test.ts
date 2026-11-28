@@ -436,7 +436,7 @@ test("F142: replay-temporal.ts runs end to end on a synthetic home with Laya dow
   assert.match(r.stdout, /Replay at cutoff 3 model calls: 4 cheap runs replayed/);
   assert.match(r.stdout, /unavailable 4/);
   assert.equal(readFileSync(join(home, "routing", "laya-labels.jsonl"), "utf8").trim().split("\n").length, 4);
-  const bad = spawnSync(process.execPath, ["evals/replay-temporal.ts", "--home", home, "--cutoff", "7"], { encoding: "utf8" });
+  const bad = spawnSync(process.execPath, ["evals/replay-temporal.ts", "--home", home, "--cutoff", "0"], { encoding: "utf8" });
   assert.equal(bad.status, 2);
 });
 
@@ -453,4 +453,42 @@ test("a run folder copied from another home folder still finds its turn's log", 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("F143: the progress policy routes by an edit before the cut, asks no Laya, and is scored the same way", async () => {
+  const { home } = makeHome();
+  const history = loadHistory(home);
+  const never = async (): Promise<LayaDecision> => {
+    throw new Error("Laya must not be asked under the progress policy");
+  };
+  // Cut at 2: T1 and T2 (first edit at call 3) have not edited and are cut off; T3 (2 calls) has finished.
+  const early = await replay(history.runs, history.skipped, { cutoff: 2, ask: never, policy: "progress", tmpRoot: scratch });
+  assert.equal(early.report.policy, "progress");
+  assert.equal(early.report.laya.asked, 0);
+  assert.equal(early.report.laya.unavailable, 0);
+  const byTask = Object.fromEntries(early.asked.map((a) => [a.sample.task, a.action]));
+  assert.equal(byTask.T1, "escalate_opus");
+  assert.equal(byTask.T2, "escalate_opus");
+  assert.equal(byTask.T3, "continue_cheap", "finished before the cut: its own outcome stands");
+  assert.match(formatReplay(early.report), /F143's progress gate/);
+  // Cut at 4: both have edited, so both stay cheap; to the senior when asked to.
+  const later = await replay(history.runs, history.skipped, { cutoff: 4, ask: never, policy: "progress", tmpRoot: scratch });
+  assert.equal(later.asked.find((a) => a.sample.task === "T1")!.action, "continue_cheap");
+  const senior = await replay(history.runs, history.skipped, { cutoff: 2, ask: never, policy: "progress", escalateTo: "senior", tmpRoot: scratch });
+  assert.equal(senior.asked.find((a) => a.sample.task === "T1")!.action, "escalate_sonnet");
+});
+
+test("F142: --repos snapshots a task whose own repository is gone from <repos>/<task> at branch base", () => {
+  const { home } = makeHome();
+  const repos = mkdtempSync(join(scratch, "repos-"));
+  const dir = join(repos, "T3");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "calc.py"), "def add(a, b):\n    return a * b\n");
+  const git = (...args: string[]): string => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "base");
+  git("add", "-A");
+  git("commit", "-q", "-m", "seed");
+  const runs = loadHistory(home).runs.filter((h) => h.task === "T3");
+  assert.equal(buildSamples(runs, 2).samples[0]!.probeSource, "metadata");
+  assert.equal(buildSamples(runs, 2, { repos, tmpRoot: scratch }).samples[0]!.probeSource, "snapshot");
 });

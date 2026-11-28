@@ -31,6 +31,7 @@ import type { ProbeFacts } from "../routing/probe.ts";
 import type { LayaDecision, QuestionId } from "../routing/laya-client.ts";
 import { ROUTING_QUESTIONS } from "../routing/laya-client.ts";
 import { evaluateGate } from "../routing/laya-policy.ts";
+import { madeEdit, progressGate } from "../routing/progress-gate.ts";
 import type { GateAction } from "../routing/laya-policy.ts";
 import { sumTokenFields, tokenFields } from "../usage/tokens.ts";
 import type { TokenFields } from "../usage/tokens.ts";
@@ -272,11 +273,23 @@ function metadataText(state: RunState, request: string | undefined): string {
 }
 
 /** F138's probe for a past run: recorded in run.json, else probed on its base commit (git archive into a temporary folder), else recorded facts. */
-export function replayProbe(state: RunState, tmpRoot = tmpdir()): ReplayProbe {
+/**
+ * Where to snapshot the repository from: the run's own repository at its base when it is still on this machine,
+ * else `<repos>/<task>` at its `base` branch (a clone of the task's upstream repository at the commit the task
+ * started from; for SWE-bench-Live, the instance's base_commit).
+ */
+function snapshotSource(state: RunState, task: string | undefined, repos: string | undefined): { cwd: string; rev: string } | undefined {
+  if (state.repo && state.base && existsSync(state.repo)) return { cwd: state.repo, rev: state.base };
+  if (repos && task && existsSync(join(repos, task, ".git"))) return { cwd: join(repos, task), rev: "base" };
+  return undefined;
+}
+
+export function replayProbe(state: RunState, tmpRoot = tmpdir(), from: { task?: string; repos?: string } = {}): ReplayProbe {
   if (state.probe?.layaStateText) return { facts: state.probe.facts, text: state.probe.layaStateText, source: "recorded" };
   const request = typedRequest(state);
-  if (request !== undefined && state.repo && state.base && existsSync(state.repo)) {
-    const archive = spawnSync("git", ["archive", "--format=tar", state.base], { cwd: state.repo, maxBuffer: 1024 * 1024 * 1024 });
+  const src = snapshotSource(state, from.task, from.repos);
+  if (request !== undefined && src) {
+    const archive = spawnSync("git", ["archive", "--format=tar", src.rev], { cwd: src.cwd, maxBuffer: 1024 * 1024 * 1024 });
     if (archive.status === 0 && archive.stdout.length > 0) {
       const dir = mkdtempSync(join(tmpRoot, "neuromesh-replay-"));
       try {
@@ -322,6 +335,10 @@ export interface Sample {
   facts?: ProbeFacts;
   /** The cheap turn's model calls kept, and its tokens up to the cut. */
   callsKept: number;
+  /** [F143 progress-gate] The cheap turn changed a file through an edit tool before the cut. */
+  edited: boolean;
+  /** The cheap turn ended on its own at or before the cut (nothing was cut off). */
+  finishedBeforeCut: boolean;
   cutTokens?: TokenFields;
   /** The whole run's units, and up to the cut. */
   runUnits?: number;
@@ -329,7 +346,7 @@ export interface Sample {
 }
 
 /** A sample for every run made by Haiku or Sonnet alone; the reason for every run left out. */
-export function buildSamples(history: HistoricalRun[], cutoff: number, options: { tmpRoot?: string; weights?: QuotaWeights } = {}): { samples: Sample[]; skipped: Record<string, number> } {
+export function buildSamples(history: HistoricalRun[], cutoff: number, options: { tmpRoot?: string; weights?: QuotaWeights; repos?: string } = {}): { samples: Sample[]; skipped: Record<string, number> } {
   const skipped: Record<string, number> = {};
   const skip = (why: string): void => void (skipped[why] = (skipped[why] ?? 0) + 1);
   const samples: Sample[] = [];
@@ -345,7 +362,7 @@ export function buildSamples(history: HistoricalRun[], cutoff: number, options: 
       continue;
     }
     const slice = sliceLog(readFileSync(logPath, "utf8"), cutoff);
-    const probe = replayProbe(h.state, options.tmpRoot);
+    const probe = replayProbe(h.state, options.tmpRoot, { task: h.task, ...(options.repos ? { repos: options.repos } : {}) });
     const tools = parseTrajectory(slice.text);
     const changed = [...new Set(tools.filter((t) => t.path && /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(t.name)).map((t) => t.path!))];
     // At the cut nothing has been checked yet, and the cap was the cut's own, not the model's.
@@ -363,6 +380,8 @@ export function buildSamples(history: HistoricalRun[], cutoff: number, options: 
       stateText: temporalStateText(probe.text, digest),
       ...(probe.facts ? { facts: probe.facts } : {}),
       callsKept: slice.calls,
+      edited: madeEdit([{ tools }]),
+      finishedBeforeCut: slice.totalCalls <= cutoff,
       ...(slice.tokens ? { cutTokens: slice.tokens } : {}),
       runUnits: runUnits(h.state, options.weights),
       cutUnits: quotaUnits(slice.tokens, tier, options.weights),
@@ -444,6 +463,7 @@ export interface ReplayReport {
   /** Escalated where cheap resolved, over the cheap successes. */
   falseFrontierRate?: number;
   actions: Record<GateAction, number>;
+  policy: "laya" | "progress";
   laya: { asked: number; unavailable: number; reasons: Record<string, number>; questions: Record<QuestionId, QuestionFigures> };
   quota: QuotaFigures;
   weights: QuotaWeights;
@@ -461,16 +481,29 @@ export interface ReplayOptions {
   weights?: QuotaWeights;
   /** Judge the matrix by the record's checks too, not only by hidden checks. */
   includeChecks?: boolean;
+  /** Which gate routes: Laya's (F139, the default) or F143's progress gate (Laya is then not asked). */
+  policy?: "laya" | "progress";
+  /** With the progress gate: who takes a task the cheap model has not started changing (default the expert). */
+  escalateTo?: "senior" | "expert";
   tmpRoot?: string;
+  /** A folder of task repositories at their start (`<repos>/<task>`, branch `base`), for runs whose repository is gone. */
+  repos?: string;
 }
+
+const NOT_ASKED: LayaDecision = { status: "unavailable", route: "review", reason: "not asked (progress gate)", ms: 0 };
 
 export async function replay(history: HistoricalRun[], loadSkipped: Record<string, number>, options: ReplayOptions): Promise<{ report: ReplayReport; asked: Asked[]; rows: LabelRow[] }> {
   const weights = options.weights ?? DEFAULT_WEIGHTS;
-  const built = buildSamples(history, options.cutoff, { tmpRoot: options.tmpRoot, weights });
+  const built = buildSamples(history, options.cutoff, { tmpRoot: options.tmpRoot, weights, ...(options.repos ? { repos: options.repos } : {}) });
   const skipped = { ...loadSkipped };
   for (const [k, v] of Object.entries(built.skipped)) skipped[k] = (skipped[k] ?? 0) + v;
   const asked: Asked[] = [];
   for (const sample of built.samples) {
+    if (options.policy === "progress") {
+      const gate = progressGate([{ tools: sample.edited ? [{ name: "Edit" }] : [], capped: !sample.finishedBeforeCut }], sample.tier, options.escalateTo);
+      asked.push({ sample, decision: NOT_ASKED, action: gate.action, labels: labelsOf(sample, history) });
+      continue;
+    }
     const decision = await options.ask(sample.stateText);
     const gate = evaluateGate(sample.facts, decision, { tier: sample.tier });
     asked.push({ sample, decision, action: gate.action, labels: labelsOf(sample, history) });
@@ -488,7 +521,9 @@ export async function replay(history: HistoricalRun[], loadSkipped: Record<strin
     const s = a.sample;
     actions[a.action] += 1;
     probeSources[s.probeSource] = (probeSources[s.probeSource] ?? 0) + 1;
-    if (a.decision.status !== "ok") {
+    if (a.decision === NOT_ASKED) {
+      // The progress gate routed it; Laya was not asked.
+    } else if (a.decision.status !== "ok") {
       unavailable += 1;
       const why = a.decision.reason.replace(/\d+/g, "n");
       reasons[why] = (reasons[why] ?? 0) + 1;
@@ -549,7 +584,8 @@ export async function replay(history: HistoricalRun[], loadSkipped: Record<strin
     ...(failed > 0 ? { falseCheapRate: matrix.cheapFailedRoutedCheap / failed } : {}),
     ...(resolved > 0 ? { falseFrontierRate: matrix.cheapResolvedRoutedFrontier / resolved } : {}),
     actions,
-    laya: { asked: asked.length, unavailable, reasons, questions },
+    policy: options.policy ?? "laya",
+    laya: { asked: asked.filter((a) => a.decision !== NOT_ASKED).length, unavailable, reasons, questions },
     quota,
     weights,
   };
@@ -578,7 +614,7 @@ export function formatReplay(r: ReplayReport): string {
     `  cheap failed        ${String(m.cheapFailedRoutedCheap).padStart(12)}   ${String(m.cheapFailedRoutedFrontier).padStart(15)}`,
     `  false-cheap rate (quality loss risk): ${pct(r.falseCheapRate)} of the cheap failures`,
     `  false-frontier rate (wasted quota): ${pct(r.falseFrontierRate)} of the cheap successes`,
-    `  gate actions: ${Object.entries(r.actions).map(([k, v]) => `${k} ${v}`).join(", ")}`,
+    `  gate (${r.policy === "progress" ? "F143's progress gate: an edit by the cut stays cheap" : "Laya, F139"}) actions: ${Object.entries(r.actions).map(([k, v]) => `${k} ${v}`).join(", ")}`,
     "",
     `Laya: asked ${r.laya.asked}, unavailable ${r.laya.unavailable}${r.laya.unavailable > 0 ? ` (${Object.entries(r.laya.reasons).map(([k, v]) => `${k}: ${v}`).join("; ")})` : ""}.`,
   ];

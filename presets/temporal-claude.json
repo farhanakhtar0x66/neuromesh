@@ -1,6 +1,6 @@
 {
   "name": "temporal-claude",
-  "description": "Experimental (2026-11-28, F140; v0.4 stage 4): the temporal cascade on one Claude plan. A zero-token probe of the repository and request (F138); Claude Haiku 5.5 high probes the whole request under a 4-turn cap (6 when the probe calls it trivially self-contained); Laya's conformal gate (F139) reads the probe and Haiku's trajectory and keeps it on Haiku (6 more turns), or discards Haiku's edits and hands only verified facts (F141) to Claude Sonnet 5.5 high or Claude Opus 5.5 medium through the lean runner (F136). Sonnet failing the checks falls back once to Opus. Without Laya every undecided case escalates by the probe, never stays cheap. Not measured live.",
+  "description": "Experimental (v0.4; F140 with F143 since 2026-11-28): the temporal cascade on one Claude plan. A zero-token probe of the repository and request (F138); Claude Haiku 5.5 high works the whole request for its first 8 model calls (Claude Code's --max-turns). F143's progress gate then decides by what Haiku did: if it has changed a file other than a test it finishes (40 more turns); if it has not, every cheap edit is discarded and Claude Opus 5.5 medium solves it in a clean room through the lean runner (F136) with only verified facts (F141). Chosen on the owner's history with no model call (F142's replay: 28 resolved against solo Opus's 26 at about 83% of its quota, an estimate); Laya's gate (F139, uncalibrated, escalated every run) is off and can be switched back on with --enable laya-gate as advice. Not measured live.",
   "mode": "solo",
   "worker": {
     "tier": "worker",
@@ -9,14 +9,33 @@
     "effort": "high"
   },
   "temporal": {
-    "cheap": { "backend": "claude", "model": "claude-haiku-5-5", "effort": "high" },
-    "senior": { "backend": "claude", "model": "claude-sonnet-5-5", "effort": "high" },
-    "expert": { "backend": "claude", "model": "claude-opus-5-5", "effort": "medium" },
-    "probeMaxTurns": 4,
-    "trivialMaxTurns": 6,
-    "continueMaxTurns": 6
+    "cheap": {
+      "backend": "claude",
+      "model": "claude-haiku-5-5",
+      "effort": "high"
+    },
+    "senior": {
+      "backend": "claude",
+      "model": "claude-sonnet-5-5",
+      "effort": "high"
+    },
+    "expert": {
+      "backend": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "medium"
+    },
+    "probeMaxTurns": 8,
+    "trivialMaxTurns": 8,
+    "continueMaxTurns": 40,
+    "escalateTo": "expert"
   },
-  "enable": ["lean-runner", "structural-probe", "laya-gate", "temporal-cascade", "cleanroom-handoff"],
+  "enable": [
+    "lean-runner",
+    "structural-probe",
+    "temporal-cascade",
+    "cleanroom-handoff",
+    "progress-gate"
+  ],
   "repairs": 1,
   "turnTimeoutMinutes": 40
 }

@@ -1,9 +1,10 @@
 // [F142 replay-harness] Replay finished Haiku and Sonnet runs through F140's routing gate, offline: a local
 // laya-serve is asked about each one; no Claude call is made. See src/eval/replay.ts.
 //
-//   node evals/replay-temporal.ts [--cutoff 3|4|5] [--home ~/.neuromesh] [--out <labels.jsonl>] [--no-export]
-//                                 [--include-checks] [--haiku-weight 0.1667] [--sonnet-weight 0.5] [--timeout 5000]
+//   node evals/replay-temporal.ts [--cutoff <calls>] [--home ~/.neuromesh] [--out <labels.jsonl>] [--no-export]
+//                                 [--include-checks] [--repos <dir>] [--policy laya|progress] [--haiku-weight 0.1667] [--sonnet-weight 0.5] [--timeout 5000]
 //
+// --repos: a folder of <task>/ clones at branch `base` (the task's upstream start), for runs whose repository is gone.
 // Reads <home>/projects (run folders), <home>/evals/*/results.json and <home>/record/record.jsonl, and changes none of
 // them. Writes the labelled dataset to <home>/routing/laya-labels.jsonl unless --no-export (local only; never commit it).
 // Laya's address and paths come from NEUROMESH_LAYA_URL and friends (docs/29-laya-sidecar.md); Laya down is reported,
@@ -32,8 +33,8 @@ async function main(): Promise<number> {
     return 2;
   }
   const cutoff = Number(option("cutoff") ?? 4);
-  if (![3, 4, 5].includes(cutoff)) {
-    process.stderr.write("--cutoff takes 3, 4 or 5 (model calls of the cheap turn).\n");
+  if (!Number.isInteger(cutoff) || cutoff < 1 || cutoff > 40) {
+    process.stderr.write("--cutoff takes a whole number of model calls of the cheap turn, 1 to 40 (F140 uses 4; F143 8).\n");
     return 2;
   }
   const home = option("home") ?? defaultHome();
@@ -42,7 +43,7 @@ async function main(): Promise<number> {
   const laya = new LayaClient({ ...layaConfig(), timeoutMs: positive(option("timeout"), 5000) });
   const weights = { ...DEFAULT_WEIGHTS, haiku: positive(option("haiku-weight"), DEFAULT_WEIGHTS.haiku), sonnet: positive(option("sonnet-weight"), DEFAULT_WEIGHTS.sonnet) };
   const history = loadHistory(home);
-  const { report, rows } = await replay(history.runs, history.skipped, { cutoff, ask: (text) => laya.decideRouting(text), weights, includeChecks: flag("include-checks") });
+  const { report, rows } = await replay(history.runs, history.skipped, { cutoff, ask: (text) => laya.decideRouting(text), weights, includeChecks: flag("include-checks"), policy: option("policy") === "progress" ? "progress" : "laya", ...(option("repos") ? { repos: option("repos")! } : {}) });
   console.log(formatReplay(report));
   if (!flag("no-export")) {
     const out = option("out") ?? join(home, "routing", "laya-labels.jsonl");
