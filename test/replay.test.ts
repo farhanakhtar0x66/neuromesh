@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
 import { enable, resetFeatures } from "../src/features.ts";
-import { CLASS_WEIGHTS, DEFAULT_WEIGHTS, buildSamples, formatReplay, labelsOf, loadHistory, quotaUnits, replay, sliceLog, typedRequest, writeLabels } from "../src/eval/replay.ts";
+import { CLASS_WEIGHTS, DEFAULT_WEIGHTS, buildSamples, formatReplay, labelsOf, loadHistory, localLogPath, quotaUnits, replay, sliceLog, typedRequest, writeLabels } from "../src/eval/replay.ts";
 import { claimTask, describeClash, heldBy, release, tryClaim } from "../src/eval/isolation.ts";
 import { frontierSubset, rollupTable, sweRollup } from "../src/eval/rollup.ts";
 import type { EvalReport } from "../src/eval/eval.ts";
@@ -438,4 +438,19 @@ test("F142: replay-temporal.ts runs end to end on a synthetic home with Laya dow
   assert.equal(readFileSync(join(home, "routing", "laya-labels.jsonl"), "utf8").trim().split("\n").length, 4);
   const bad = spawnSync(process.execPath, ["evals/replay-temporal.ts", "--home", home, "--cutoff", "7"], { encoding: "utf8" });
   assert.equal(bad.status, 2);
+});
+
+test("a run folder copied from another home folder still finds its turn's log", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nm-replay-copied-"));
+  try {
+    mkdirSync(join(dir, "agent"));
+    writeFileSync(join(dir, "agent", "001-main-initial.jsonl"), "{}\n");
+    const old = "/Users/someone-else/.neuromesh/projects/p-1/runs/20261118-140532-6e87/agent/001-main-initial.jsonl";
+    assert.equal(localLogPath(old, dir), join(dir, "agent", "001-main-initial.jsonl"));
+    assert.equal(localLogPath(old, undefined), undefined);
+    assert.equal(localLogPath("/nowhere/runs/x/agent/missing.jsonl", dir), undefined);
+    assert.equal(localLogPath(undefined, dir), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

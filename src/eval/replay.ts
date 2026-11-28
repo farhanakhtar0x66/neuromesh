@@ -150,6 +150,8 @@ export interface HistoricalRun {
   truth: "hidden" | "checks";
   resolved: boolean;
   state: RunState;
+  /** The run's folder, when it was read from one. */
+  dir?: string;
 }
 
 function runDirs(home: string): Map<string, string> {
@@ -213,7 +215,7 @@ export function loadHistory(home: string): { runs: HistoricalRun[]; skipped: Rec
         continue;
       }
       taken.add(r.runId);
-      runs.push({ runId: r.runId, source: name, task: r.task, preset: report.preset, tier, truth: "hidden", resolved: r.hidden === "pass", state });
+      runs.push({ runId: r.runId, source: name, task: r.task, preset: report.preset, tier, truth: "hidden", resolved: r.hidden === "pass", state, ...(dir ? { dir } : {}) });
     }
   }
   // The record's run lines: real runs with no hidden check, judged by their own checks.
@@ -237,7 +239,7 @@ export function loadHistory(home: string): { runs: HistoricalRun[]; skipped: Rec
       skip("run folder gone");
       continue;
     }
-    runs.push({ runId: id, source: id, task: `run:${id}`, preset: l.preset, tier, truth: "checks", resolved: l.status === "finished" && l.checks === "passed", state });
+    runs.push({ runId: id, source: id, task: `run:${id}`, preset: l.preset, tier, truth: "checks", resolved: l.status === "finished" && l.checks === "passed", state, ...(dir ? { dir } : {}) });
   }
   return { runs, skipped };
 }
@@ -292,6 +294,18 @@ export function replayProbe(state: RunState, tmpRoot = tmpdir()): ReplayProbe {
 }
 
 /** The cheap model's first build turn: the first turn with a stream log on Haiku or Sonnet that is not planning, testing or review. */
+/**
+ * A turn's log on this machine. run.json stores absolute paths, so a run folder copied from another machine
+ * (another home folder) points elsewhere: then the same path below `runs/<id>/` is looked up in the run's own folder.
+ */
+export function localLogPath(logPath: string | undefined, dir: string | undefined): string | undefined {
+  if (!logPath) return undefined;
+  if (existsSync(logPath)) return logPath;
+  const rel = dir ? /[\\/]runs[\\/][^\\/]+[\\/](.+)$/.exec(logPath)?.[1] : undefined;
+  const local = rel && dir ? join(dir, rel) : undefined;
+  return local && existsSync(local) ? local : undefined;
+}
+
 function firstCheapTurn(state: RunState): RunState["attempts"][number] | undefined {
   return state.attempts.find((a) => a.logPath && tierOf(a.model) !== undefined && tierOf(a.model) !== "opus" && !["spec", "plan", "test", "lead-review", "advice", "evidence"].includes(a.kind));
 }
@@ -325,11 +339,12 @@ export function buildSamples(history: HistoricalRun[], cutoff: number, options: 
       continue;
     }
     const turn = firstCheapTurn(h.state);
-    if (!turn?.logPath || !existsSync(turn.logPath)) {
+    const logPath = localLogPath(turn?.logPath, h.dir);
+    if (!logPath) {
       skip("no stream log for the cheap turn");
       continue;
     }
-    const slice = sliceLog(readFileSync(turn.logPath, "utf8"), cutoff);
+    const slice = sliceLog(readFileSync(logPath, "utf8"), cutoff);
     const probe = replayProbe(h.state, options.tmpRoot);
     const tools = parseTrajectory(slice.text);
     const changed = [...new Set(tools.filter((t) => t.path && /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(t.name)).map((t) => t.path!))];
