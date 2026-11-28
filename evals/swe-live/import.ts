@@ -19,7 +19,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -89,7 +89,7 @@ command in that environment with this folder mounted at /testbed, for example
 `;
 }
 
-const GRADE = (id: string): string => `#!/bin/sh
+export const GRADE = (id: string): string => `#!/bin/sh
 # Hidden check: this workspace's change, graded by the official SWE-bench-Live harness for ${id}.
 here=$(cd "$(dirname "$0")" && pwd); ws=$(cd "$here/.." && pwd)
 SWE="$HOME/.neuromesh/swe-live"
@@ -98,7 +98,13 @@ root=$(git -C "$ws" rev-list --max-parents=0 HEAD | tail -1)
 git -C "$ws" add -A >/dev/null 2>&1
 git -C "$ws" diff --cached --binary "$root" -- . ':(exclude)hidden' ':(exclude)neuromesh.json' > "$tmp/model.patch"
 "$SWE/.venv/bin/python" -c 'import json,sys; json.dump({sys.argv[2]: {"model_patch": open(sys.argv[1]).read()}}, open(sys.argv[3], "w"))' "$tmp/model.patch" ${id} "$tmp/preds.json"
-cd "$SWE/harness" && DOCKER_HOST=${SOCKET} "$SWE/.venv/bin/python" -m evaluation.evaluation --dataset "$here/instance.jsonl" --instance_ids ${id} --platform linux --patch_dir "$tmp/preds.json" --output_dir "$tmp/out" --workers 1 --overwrite 1 > "$tmp/eval.log" 2>&1
+# The eval's time limit stops this shell with SIGTERM; the harness and its test container would outlive it.
+cleanup() { [ -n "$pid" ] && pkill -TERM -P "$pid" 2>/dev/null; [ -n "$pid" ] && kill "$pid" 2>/dev/null
+  ids=$(DOCKER_HOST=${SOCKET} docker ps -aq --filter name=git-launch-${id}-); [ -n "$ids" ] && DOCKER_HOST=${SOCKET} docker rm -f $ids >/dev/null 2>&1
+  rm -rf "$tmp"; exit 124; }
+trap cleanup TERM INT HUP
+cd "$SWE/harness" && DOCKER_HOST=${SOCKET} "$SWE/.venv/bin/python" -m evaluation.evaluation --dataset "$here/instance.jsonl" --instance_ids ${id} --platform linux --patch_dir "$tmp/preds.json" --output_dir "$tmp/out" --workers 1 --overwrite 1 > "$tmp/eval.log" 2>&1 &
+pid=$!; wait "$pid"; trap - TERM INT HUP
 "$SWE/.venv/bin/python" - "$tmp/out/${id}/report.json" "$here/instance.jsonl" "$tmp/eval.log" <<'PY'
 import json, os, sys
 report_path, inst_path, log_path = sys.argv[1:]
@@ -144,7 +150,12 @@ function grade(task: string, withReference: boolean): { ok: boolean; secs: numbe
   // Under the eval's 10-minute limit for the hidden check, with a margin: a grading that takes longer cannot score in a run,
   // so the task is rejected rather than waited on (privacyidea's took 16 minutes).
   const r = run("sh", ["hidden/grade.sh"], { cwd: ws, timeoutSec: 540 });
-  if (Date.now() - started >= 539_000) run("pkill", ["-f", ws]); // the harness outlives the killed shell
+  if (Date.now() - started >= 539_000) {
+    run("pkill", ["-f", ws]); // the harness outlives the killed shell
+    // and so does its test container, which stays up idle: remove it by the name the harness gives it
+    const ids = run("docker", ["ps", "-aq", "--filter", `name=git-launch-${basename(task)}-`]).out.split("\n").filter(Boolean);
+    if (ids.length) run("docker", ["rm", "-f", ...ids]);
+  }
   rmSync(ws, { recursive: true, force: true });
   return { ok: r.code === 0, secs: Math.round((Date.now() - started) / 1000), tail: r.out.split("\n").slice(-4).join(" | ") };
 }
