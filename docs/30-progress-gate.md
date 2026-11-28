@@ -50,7 +50,11 @@ On Haiku's runs alone (115; `--cheap haiku`, the cheap model of both presets), c
 | Opus (`temporal-claude`) | 21 against 20 (42 tasks) | 79.2% |
 | Sonnet (`temporal-sonnet`), Sonnet weighed 0.5 / 0.6 / 0.8 of Opus | 20 against 20 (38 tasks) | 43.3% / 47.9% / 57.1% |
 
-Sonnet's quota weight is assumed, not measured, hence the range. Against Sonnet: in the 11-19 trials it resolved 0 of
+Sonnet's quota weight is assumed, not measured, hence the range. Haiku's is measured as 5 to 7 times cheaper than
+Opus on the plan's window (STATUS 23): with Opus as solver the routed policy uses 76.4% (Haiku 1/7), 79.2% (1/6), 83.1%
+(1/5) and 88.9% (1/4) of solo Opus's quota, 21 against 20 resolved throughout. So with Opus as solver the saving is
+real but modest: the escalated half pays a whole Opus run, and any further saving there has to come from the lean
+runner (F136, not yet measured live) or from Sonnet as solver. Against Sonnet: in the 11-19 trials it resolved 0 of
 the 3 issues that depend on cases the request only implies (Opus 3 of 3). The live comparison decides between them.
 
 ## The rule
