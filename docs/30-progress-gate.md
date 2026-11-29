@@ -108,6 +108,12 @@ Each step is cheap before the next costs more; stop at any surprise.
    `--exclude-dynamic-system-prompt-sections`: compare the first call's `cache_read_input_tokens`. In the saved runs the
    first call re-created about 9k of its 14k tokens and that was 11 to 19% of a run's quota units; if the flag turns
    most of it into reads across sessions, it becomes a feature for every Claude write turn.
+   *Done 2026-11-29, without the flag's runs:* two lean Haiku runs on one tiny repository, 7 minutes apart. The second
+   run's first call read 8,321 tokens from the cache and wrote 1,817 (the first: 0 read, 10,139 written). The fixed
+   prefix is already shared across sessions; the per-run part (cwd, git status) is under 2k and would be written in
+   the user message instead. The 9k re-creations in the saved runs were the cache expiring between runs far apart,
+   which the flag cannot change. Dropped. The same pair found and fixed an F136 filter bug (indented code read as a
+   progress bar, so a line vanished from `cat`'s output).
 3. **The 4-issue canary on `temporal-claude`** (`~/.neuromesh/swe-live/subsets/canary4`): django-dbbackup-601 (the
    replay keeps it on Haiku), intelmq-2632, pint-2194 and molecule-4534 (the replay sends them to Opus). Pass: F143
    decides as the replay did, and resolved and quota are in line with solo Opus's runs on the same issues.
