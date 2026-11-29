@@ -119,3 +119,23 @@ Each step is cheap before the next costs more; stop at any surprise.
    decides as the replay did, and resolved and quota are in line with solo Opus's runs on the same issues.
 4. **The same 4 on `temporal-sonnet`**, for the solver comparison.
 5. **all27 on the better of the two**, then `node evals/bench.ts --rollup` against swl-opus-1/2.
+
+## Live results (2026-11-29, canary3: 601, intelmq-2632, pint-2194)
+
+molecule-4534 left out: its gold grading took 422 to 593 s, at the eval's 10-minute limit. Quota in Opus-equivalent
+units (F137's fields; Haiku 1/6 measured, Sonnet 1/2 assumed; estimates).
+
+| | 601 | intelmq-2632 | pint-2194 | Resolved | Units |
+| --- | --- | --- | --- | --- | --- |
+| solo Opus (swl-opus-1/2) | pass, 64,822 | fail, 99,083 | pass, 271,108 | 2 of 3 | 435,013 |
+| `temporal-claude` | pass, 9,719 (Haiku finished, 6 calls) | pass, 19,977 (Haiku edited by call 8, checks clean) | pass, 232,118 (no edit: Opus clean room) | 3 of 3 | 261,814 (60%) |
+| `temporal-sonnet` | pass, 8,164 | pass, 28,478 | **fail**, 428,802 + unknown | 2 of 3 | 465,444 + unknown |
+
+On pint under `temporal-sonnet`: Sonnet's clean room ran 46 minutes to its timeout and failed the checks; the fallback
+to Opus stalled once (no output for 10 minutes; usage unknown, recorded as unknown), was retried, passed the checks
+and failed the hidden tests. 89 minutes in all. Laya was not asked in either run (F143 gate; `laya: skipped`).
+
+Read: Sonnet as solver missed pint again (it is one of `lost3`, the issues Sonnet failed and Opus solved under K6),
+so `temporal-sonnet` cannot meet the bar (resolve at least as often as solo Opus) as it stands. `temporal-claude` is
+the configuration for all27.
+

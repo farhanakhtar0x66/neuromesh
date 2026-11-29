@@ -138,7 +138,7 @@ export function formatEvent(event: NeuromeshEvent): string | undefined {
       return `${magenta("Expert advice")} ${dim(`[${String(event.task)}]`)} (${String(event.reason)}): ${oneLine(String(event.diagnosis), 150)}${steps.map((st, i) => `\n   ${i + 1}. ${oneLine(st, 140)}`).join("")}`;
     }
     case "task.escalated":
-      return `${magenta("Escalated")} ${dim(`[${String(event.task)}]`)} to the expert: ${String(event.reason)}`;
+      return `${magenta("Escalated")} ${dim(`[${String(event.task)}]`)} to the ${event.solver === "senior" ? "senior" : "expert"}: ${String(event.reason)}`;
     case "task.conflict":
       return yellow(`! Task ${String(event.task)} conflicts with merged work; redoing it on top`);
     case "task.merged":

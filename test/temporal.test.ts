@@ -569,3 +569,11 @@ test("a preset's temporal escalateTo must be senior or expert", () => {
   p.temporal.escalateTo = "opus";
   assert.throws(() => validatePreset(p, "bad.json"), /escalateTo must be "senior" or "expert"/);
 });
+
+test("[F143] the escalation line names the tier that takes the task", async () => {
+  const { formatEvent } = await import("../src/cli/format.ts");
+  const base = { t: "2026-11-29T00:00:00.000Z", run: "r", type: "task.escalated", task: "main", reason: "x" } as never;
+  assert.match(String(formatEvent({ ...(base as object), solver: "senior" } as never)), /to the senior: x/);
+  assert.match(String(formatEvent({ ...(base as object), solver: "expert" } as never)), /to the expert: x/);
+  assert.match(String(formatEvent(base)), /to the expert: x/);
+});
