@@ -3929,6 +3929,15 @@ function cheapTurnOf(state: RunState, task: TaskState, result: AgentResult | und
 }
 
 /** One temporal turn on the task's folder. */
+/**
+ * The first prompt of a temporal turn (the probe, and the clean-room solver before F141's facts). [F144
+ * temporal-full-prompt] The prompt a solo run gets, map included: the conditions F143's rule was measured in.
+ * Otherwise F136's lean prompt.
+ */
+function temporalPrompt(state: RunState, task: TaskState): string {
+  return isOn("temporal-full-prompt") ? taskPrompt(state, task) : leanTaskPrompt(state);
+}
+
 async function temporalTurn(run: RunCtx, task: TaskState, o: { role: Role; config: RoleConfig; kind: AttemptKind; prompt: string; maxTurns?: number; resume?: string }): Promise<TurnResult> {
   const { state } = run;
   healTask(run, task);
@@ -4016,7 +4025,7 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
           t.probeStarted = true;
           saveState(state);
           const trivial = probe?.trivialSelfContained === true;
-          const { result } = await temporalTurn(run, task, { role: "worker", config: cfg.cheap, kind: "probe", prompt: leanTaskPrompt(state), maxTurns: trivial ? cfg.trivialMaxTurns : cfg.probeMaxTurns });
+          const { result } = await temporalTurn(run, task, { role: "worker", config: cfg.cheap, kind: "probe", prompt: temporalPrompt(state, task), maxTurns: trivial ? cfg.trivialMaxTurns : cfg.probeMaxTurns });
           const stop = temporalHeld(result, "worker");
           if (stop) {
             // The probe never ran: it is asked again on resume.
@@ -4057,7 +4066,9 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
           if (isOn("laya-gate")) {
             const advice = await optionalAsync(run, "laya-gate", { status: "unavailable" as const, route: "review" as const, reason: "F139 failed", ms: 0 }, () => layaFor(run).decideRouting(text));
             const g = evaluateGate(probe, advice, { tier: "the cheap model" });
-            log.emit("laya.decided", { feature: "F139", task: task.id, status: advice.status, action: g.action, conformalAuto: g.conformalAuto, ms: advice.ms, advisory: true });
+            // Each question's answer as Laya gave it, for calibration against the outcome (value null: it did not say).
+            const answers = advice.status === "ok" ? Object.fromEntries(Object.values(advice.answers).map((a) => [a.id, { value: a.value ?? null, route: a.route, abstain: a.abstain, set: a.predictionSet ?? null }])) : undefined;
+            log.emit("laya.decided", { feature: "F139", task: task.id, status: advice.status, action: g.action, conformalAuto: g.conformalAuto, ms: advice.ms, advisory: true, ...(answers ? { answers } : {}) });
           }
           t.laya = "skipped";
           t.action = pg.action;
@@ -4167,7 +4178,7 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
       saveState(state);
       const facts = optional(run, "cleanroom-handoff", "", () => buildCleanRoomFactsPacket(probe, t.cheapTurns, { files: t.discardedFiles ?? 0 }, { baseline: state.baseline, dir: task.worktree }));
       const repairing = t.solverSession !== undefined && t.solverRepairs > 0;
-      const prompt = repairing ? repairPrompt(state, task) : [leanTaskPrompt(state), facts].filter(Boolean).join("\n\n");
+      const prompt = repairing ? repairPrompt(state, task) : [temporalPrompt(state, task), facts].filter(Boolean).join("\n\n");
       const { result } = await temporalTurn(run, task, { role, config, kind: repairing ? "repair" : t.solver === "senior" ? "climb" : "escalation", prompt, ...(repairing ? { resume: t.solverSession } : {}) });
       const stop = temporalHeld(result, role === "escalation" ? "escalation" : "worker");
       if (stop) return stop;

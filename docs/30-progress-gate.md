@@ -139,3 +139,37 @@ Read: Sonnet as solver missed pint again (it is one of `lost3`, the issues Sonne
 so `temporal-sonnet` cannot meet the bar (resolve at least as often as solo Opus) as it stands. `temporal-claude` is
 the configuration for all27.
 
+## Live all23 on `temporal-claude`, first 10 issues (2026-11-29; paused at the 11th: Claude Code's sign-in was revoked)
+
+`swl-temporal-all23-1`, Laya asked as advice (`--enable laya-gate`). Units as above (estimates).
+
+| Issue | Hidden | Who finished | Units | Solo Opus | Haiku alone |
+| --- | --- | --- | --- | --- | --- |
+| django-dbbackup-601 | pass | Haiku (edited by call 8) | 17,201 | pass, 64,822 | pass |
+| django-dbbackup-604 | fail | Haiku | 14,883 | fail, 63,071 | fail |
+| QuantEcon-797 | fail | Haiku (finished in 6) | 18,265 | fail, 69,517 | fail |
+| authlib-802 | fail | Haiku | 14,492 | fail, 88,774 | fail |
+| backintime-2238 | pass | Haiku | 18,028 | not run | pass |
+| Tuxemon-3068 | fail | lean Opus | 95,467 | fail, 71,052 | fail |
+| a2a-python-414 | **fail** (1 of 2 target tests) | lean Opus | 96,120 | **pass**, 133,786 | fail |
+| a2a-python-443 | **fail** (25 of 25 target tests; broke an existing one) | lean Opus | 117,394 | **pass**, 121,052 | pass |
+| awslabs-mcp-1154 | fail | lean Opus | 134,601 | fail, 128,638 | fail |
+| pycasbin-392 | pass | lean Opus | 132,878 | not run | pass |
+
+On the 9 issues solo Opus ran: 1 resolved against 3, at 61.0% of its quota. Every loss is in the clean room: where
+Haiku kept the work it did as well as solo Opus on every issue. On 3 of its 5 issues the lean Opus ran no test at all
+(only the check, which on the two a2a issues is `compileall`, because their covering test files fail on the seed), and
+failed all 3; it ran tests on the 2 it resolved. Solo Opus on a2a-443 ran the tests through the Docker wrapper and
+updated the existing tests its new signature changed; on a2a-414 it ran none and still resolved it, so not running
+tests does not explain everything. Two misses on 9 issues are within run-to-run noise (above), but they fall on the
+one part the replay did not measure.
+
+What the replay did not measure: F143's rule was chosen on Haiku runs made with the solo prompt (repository map
+included) and priced its escalations as solo Opus runs. The temporal cascade gives both Haiku's probe and the
+clean-room Opus F136's lean prompt (no map, the anti-waste skill, the output filter). pycasbin-392 fits that: Haiku
+alone resolves it with the map; here Haiku had not edited by call 8 and the task went to Opus at about 6 times the
+cost. F144 (`temporal-claude-full`) puts the solo prompt back for both, with F141's facts for the solver.
+
+Laya's advice on the 10: escalate on every one (`escalate_opus` 7, `escalate_sonnet` 3; `auto` on 4), including the
+Haiku passes; the first call timed out (5 s) on a sidecar idle for 7 hours, the rest answered in about 0.6 s.
+

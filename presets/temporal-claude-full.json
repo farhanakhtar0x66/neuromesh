@@ -1,0 +1,41 @@
+{
+  "name": "temporal-claude-full",
+  "description": "Experimental (v0.4, F144, 2026-11-29): temporal-claude with the prompt a solo run gets. Claude Haiku 5.5 high works the whole request for its first 8 model calls with the repository map, as in the solo runs F143's rule was measured on; F143's progress gate then keeps it on Haiku if it has changed a file other than a test, or discards its edits and gives the task to Claude Opus 5.5 medium in a clean room with the solo prompt and F141's verified facts. No lean runner (F136): the first live all23 issues showed its clean room skipping the tests and failing two issues solo Opus resolves. Not measured live.",
+  "mode": "solo",
+  "worker": {
+    "tier": "worker",
+    "backend": "claude",
+    "model": "claude-haiku-5-5",
+    "effort": "high"
+  },
+  "temporal": {
+    "cheap": {
+      "backend": "claude",
+      "model": "claude-haiku-5-5",
+      "effort": "high"
+    },
+    "senior": {
+      "backend": "claude",
+      "model": "claude-sonnet-5-5",
+      "effort": "high"
+    },
+    "expert": {
+      "backend": "claude",
+      "model": "claude-opus-5-5",
+      "effort": "medium"
+    },
+    "probeMaxTurns": 8,
+    "trivialMaxTurns": 8,
+    "continueMaxTurns": 40,
+    "escalateTo": "expert"
+  },
+  "enable": [
+    "structural-probe",
+    "temporal-cascade",
+    "cleanroom-handoff",
+    "progress-gate",
+    "temporal-full-prompt"
+  ],
+  "repairs": 1,
+  "turnTimeoutMinutes": 40
+}

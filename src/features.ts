@@ -1337,6 +1337,16 @@ export const FEATURES: Feature[] = [
     optional: true,
     defaultOff: true,
   },
+  {
+    id: "F144",
+    key: "temporal-full-prompt",
+    name: "The temporal cascade puts the request to its models as a solo run does",
+    added: "2026-11-29",
+    files: ["src/engine/run.ts (temporalStep)", "presets/temporal-claude-full.json", "docs/30-progress-gate.md"],
+    what: "Opt-in (temporal-claude-full). The cheap probe and the clean-room solver get the task prompt a solo run gets (taskPrompt: the request, the repository map F12, start-here F100, the checks, the rules), the solver with F141's verified facts after it, instead of F136's lean prompt; the preset leaves lean-runner off, so there is no anti-waste skill and no output filter. Why: F143's rule was measured on Haiku runs made with the solo prompt and priced its escalations as solo Opus runs, while the temporal cascade gave both models the lean prompt. Live all23 (2026-11-29, first 10 issues): the lean clean room ran no test on 3 of its 5 issues and failed them, two of which (a2a-python-414 and -443) solo Opus resolves; pycasbin-392, which Haiku alone resolves with the map, went to Opus. Not measured live.",
+    optional: true,
+    defaultOff: true,
+  },
 ];
 
 const byAny = new Map<string, Feature>();

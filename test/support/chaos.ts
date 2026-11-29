@@ -184,6 +184,11 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
   const withProgress = withTemporal && temporalDice.chance(0.4);
   const progressAdvice = withProgress && temporalDice.chance(0.5);
   const escalateTo = temporalDice.chance(0.5) ? ("senior" as const) : ("expert" as const);
+  // [F144 temporal-full-prompt] Its own dice, so the draws above stay as they were: two in five temporal runs put the
+  // solo prompt (map included) to the probe and the clean-room solver, half of those without the lean runner.
+  const fullDice = dice(seed + 3_141_592);
+  const withFullPrompt = withTemporal && fullDice.chance(0.4);
+  const fullNoLean = withFullPrompt && fullDice.chance(0.5);
   // [F12 context-packet] [F100 start-here] A fifth of the repositories track a link to a folder and a broken link, which
   // git ls-files lists as paths, as it does a submodule (ansible__molecule-4534: both features crashed with EISDIR). Own dice.
   const awkwardPaths = dice(seed + 2_222_221).chance(0.2);
@@ -268,7 +273,7 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
     expertBudget: d.chance(0.1) ? d.pick([2_000, 50_000]) : undefined,
     disable: off,
     // [F101 blind-tests] Off by default since 2026-11-17, so the harness switches it on to keep exercising its code (a disable still wins).
-    enable: ["blind-tests", "reproduce-first", ...(withLean ? ["lean-runner"] : []), ...(withProbe ? ["structural-probe"] : []), ...(withTemporal ? ["temporal-cascade", "cleanroom-handoff", "structural-probe", "lean-runner", ...(!withProgress || progressAdvice ? ["laya-gate"] : []), ...(withProgress ? ["progress-gate"] : [])] : [])],
+    enable: ["blind-tests", "reproduce-first", ...(withLean ? ["lean-runner"] : []), ...(withProbe ? ["structural-probe"] : []), ...(withTemporal ? ["temporal-cascade", "cleanroom-handoff", "structural-probe", ...(fullNoLean ? [] : ["lean-runner"]), ...(!withProgress || progressAdvice ? ["laya-gate"] : []), ...(withProgress ? ["progress-gate"] : []), ...(withFullPrompt ? ["temporal-full-prompt"] : [])] : [])],
     quotaShift,
     // [F80-F88 the routing cascade] In a third of the runs, with its own dice (older seeds keep their scenario).
     gruntLadder: gruntRungs > 0 ? Array.from({ length: gruntRungs }, (_, i) => ({ backend: "fake", model: `grunt-${i + 1}`, tier: "worker" as const })) : undefined,
@@ -780,7 +785,9 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
     if (temporal) {
       if (temporal.resets > 2) broke(`the temporal task was reset ${temporal.resets} times`);
       if (temporal.resets > 0 && state.status === "finished" && existsSync(join(state.dir, "diff.patch")) && readFileSync(join(state.dir, "diff.patch"), "utf8").includes(TEMPORAL_POISON)) broke("an escalated temporal run kept the cheap model's edits");
-      if (temporal.action === "continue_cheap" && temporal.laya !== "ok" && !withProgress) broke("the gate kept a task on the cheap model without a decisive Laya answer");
+      // Whether the progress gate decided, from its event: the run may have it switched off (--disable) or failed.
+      const gateDecided = events.some((e) => e.type === "progress.decided");
+      if (temporal.action === "continue_cheap" && temporal.laya !== "ok" && !gateDecided) broke("the gate kept a task on the cheap model without a decisive Laya answer");
       // [F143 progress-gate] Kept cheap only on an edit in the cheap turns' logs, or a probe that ended on its own,
       // judged on what the gate saw when it decided (a repair turn after it may itself be capped).
       for (const e of events) {
@@ -789,7 +796,7 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
         const logged = temporal.cheapTurns.some((c) => c.tools.some((t) => t.name === "Edit"));
         if (e.edited === true && !logged) broke("the progress gate saw an edit that no cheap turn's log shows");
       }
-      if (withProgress && temporal.laya === "ok") broke("under the progress gate Laya routed the task");
+      if (gateDecided && temporal.laya === "ok") broke("under the progress gate Laya routed the task");
     }
     // [F138 structural-probe] The probe never throws and never overruns: when on, it is there, within its deadline.
     if (state.features?.includes("structural-probe")) {

@@ -510,6 +510,44 @@ test("progress gate: escalateTo senior sends a stalled task to Sonnet; laya-gate
   const advice = run.events.find((e) => e.type === "laya.decided")!;
   assert.equal(advice.advisory, true);
   assert.equal(advice.action, "continue_cheap");
+  const kept = advice.answers as Record<string, { value: boolean | null; route: string }>;
+  assert.deepEqual(Object.keys(kept).sort(), ["cheap_will_resolve", "has_implied_invariants", "is_mechanical_or_localized"], "each question's answer is kept for calibration");
+  assert.equal(kept.cheap_will_resolve!.value, true);
+  assert.equal(kept.has_implied_invariants!.value, false);
+});
+
+test("[F144] temporal-claude-full: the probe and the clean-room solver get the solo prompt, map included, and no lean skill", async () => {
+  const seen: { model?: string; prompt: string; append?: string; maxTurns?: number }[] = [];
+  const MAP = "The repository, mapped by Neuromesh before you started";
+  const run = await runTemporal(coupledApp(), "the app sometimes shows stale data after a refresh, make it more robust", (req) => {
+    seen.push({ model: req.model, prompt: req.prompt, append: req.appendSystemPrompt, maxTurns: req.maxTurns });
+    if (req.model === HAIKU) {
+      writeLog(req, edits(req.cwd, 8));
+      writeFileSync(join(req.cwd, "poison.js"), `// ${POISON}\n`);
+      return { ...report(CHEAP_TEXT), capped: true, sessionId: "h1", usage: { calls: 8 } };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("versioned the store");
+  }, laya.url, {}, loadPreset("temporal-claude-full"));
+  assert.equal(run.state.status, "finished", run.state.reason);
+  assert.deepEqual(seen.map((s) => s.model), [HAIKU, OPUS]);
+  assert.equal(seen[0]!.maxTurns, PROGRESS_CAP, "the probe keeps its cap");
+  for (const s of seen) {
+    assert.ok(s.prompt.includes(MAP), `${s.model} gets the repository map`);
+    assert.equal(s.append, undefined, `${s.model} gets no lean skill`);
+  }
+  assert.match(seen[1]!.prompt, /an earlier attempt's changes were discarded/, "the solver still gets F141's facts");
+  assert.ok(!seen[1]!.prompt.includes("CHEAP"), "and never the cheap model's text");
+  const lean = await runTemporal(coupledApp(), "the app sometimes shows stale data after a refresh, make it more robust", (req) => {
+    if (req.model === HAIKU) {
+      writeLog(req, edits(req.cwd, 8));
+      return { ...report(CHEAP_TEXT), capped: true, sessionId: "h1", usage: { calls: 8 } };
+    }
+    assert.ok(!req.prompt.includes(MAP), "temporal-claude keeps the lean prompt");
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("versioned the store");
+  }, laya.url, {}, loadPreset("temporal-claude"));
+  assert.equal(lean.state.status, "finished", lean.state.reason);
 });
 
 test("progress gate: a file changed through Bash (no edit tool) counts; a new untracked file alone does not", async () => {
