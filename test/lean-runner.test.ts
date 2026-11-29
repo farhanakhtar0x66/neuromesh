@@ -81,6 +81,14 @@ test("carriage-return redraws, progress bars and repeated lines collapse", () =>
   assert.deepEqual(collapseRepeats(["a", "a", "b"]), ["a", "a", "b"]);
 });
 
+test("indented code is not a progress bar (seen live 2026-11-29: a loop header was dropped from cat's output)", () => {
+  const source = ["    def test_noise(self):", "        for i in range(400):", "            print(f\"debug line {i}\")", "    def test_add(self):"];
+  assert.deepEqual(collapseRepeats(source), source);
+  const coverage = ["src/a.py      40      3    93%", "src/b.py      12      0   100%"];
+  assert.deepEqual(collapseRepeats(coverage), coverage, "a coverage table is not progress");
+  assert.deepEqual(collapseRepeats([" 45%|████▌     | 45/100", " 90%|█████████ | 90/100", "100%|██████████| 100/100"]), ["100%|██████████| 100/100", "  (2 earlier progress lines left out)"]);
+});
+
 // ---------------------------------------------------------------------------
 // The hook
 
@@ -88,6 +96,8 @@ test("the hook wraps ordinary Bash commands and leaves shell-state, background a
   assert.ok(shouldWrap({ command: "pytest -q tests/test_a.py" }, RUN_SCRIPT));
   for (const command of ["cd src", "export X=1", "source .venv/bin/activate", "", `node ${RUN_SCRIPT} abc`, "node /x/nm.ts run -- pytest"]) assert.equal(shouldWrap({ command }, RUN_SCRIPT), false, command);
   assert.equal(shouldWrap({ command: "npm start", run_in_background: true }, RUN_SCRIPT), false);
+  for (const command of ["cat calc.py", "cat a.py; echo ---; cat b.py", "head -50 src/x.py", "sed -n '1,80p' x.py", "nl -ba x.py", "git diff", "git show HEAD:x.py", "tail -n 20 log.txt"]) assert.equal(shouldWrap({ command }, RUN_SCRIPT), false, `a file read is shown as the file is: ${command}`);
+  assert.ok(shouldWrap({ command: "python -m pytest -q | tail -20" }, RUN_SCRIPT), "a test run piped to tail is still a test run");
   assert.equal(hookAnswer({ tool_name: "Read", tool_input: { file_path: "a" } }, RUN_SCRIPT), undefined);
   assert.equal(hookAnswer("not json", RUN_SCRIPT), undefined);
   const answer = hookAnswer({ tool_name: "Bash", tool_input: { command: "echo 'a \"b\"' $HOME", description: "d", timeout: 5 } }, RUN_SCRIPT) as { hookSpecificOutput: { updatedInput: Record<string, unknown>; hookEventName: string } };

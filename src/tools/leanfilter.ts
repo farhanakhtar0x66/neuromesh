@@ -20,8 +20,12 @@ export const FILTER_LINE = 400;
 
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g;
 const FAILURE = /\b(fail(ed|ure|ures)?|error(s)?|exception|traceback|panic(ked)?|assert(ion)?|expected|not ok)\b|✗|×|^E\s/i;
-/** A progress-bar line: mostly bar characters or a percentage counter. */
-const PROGRESS = /^\s*(\[?[#=>.\-█▏▎▍▌▋▊▉░▒▓ ]{8,}\]?|.*\b\d{1,3}%\s*(\||$)|[|/\\-]\s*$)/;
+/**
+ * A progress-bar line: the whole line is a bar (8+ bar characters, at least 3 of them not spaces or dots, an optional
+ * percentage), a tqdm line (`45%|███`), or a lone spinner character. Anchored at both ends: indented code was once read
+ * as a bar (its leading spaces), so a loop header vanished from `cat`'s output in a live run (2026-11-29).
+ */
+const PROGRESS = /^\s*(\[?(?=[^\]]*[#=>\-█▏▎▍▌▋▊▉░▒▓━]{3})[#=>.\-█▏▎▍▌▋▊▉░▒▓━ ]{8,}\]?(\s*\d{1,3}%)?|\d{1,3}%\|.*|[|/\\-])\s*$/;
 
 /**
  * Terminal noise out: ANSI colour and cursor codes, and carriage-return redraws
@@ -91,11 +95,17 @@ export function filterOutput(raw: string, exitCode: number | null): string {
   return [...head, notice, ...summary, "[last lines:]", ...tail, exit].join("\n");
 }
 
+/**
+ * Commands that show a file's contents. Their output is the file as it is: shortening or collapsing it changes what the
+ * model believes is in the file, and the model then reads it again (seen live). The filter is for logs, not files.
+ */
+const FILE_READ = /^\s*(cat|head|tail|sed|nl|less|more|bat|diff|git\s+(diff|show|cat-file|blame))(\s|$)/;
+
 /** Commands whose effect is on the shell itself, so running them in a child shell would lose it. */
 const SHELL_STATE = /^\s*(cd|pushd|popd|export|unset|source|\.|alias|set|ulimit|umask|exec)(\s|$)/;
 
 /**
- * Whether the hook should wrap a Bash call. Not: shell-state commands, commands
+ * Whether the hook should wrap a Bash call. Not: shell-state commands, file reads, commands
  * already shortened (nm run, the lean runner itself), commands sent to the
  * background, and empty ones.
  */
@@ -104,6 +114,7 @@ export function shouldWrap(input: { command?: unknown; run_in_background?: unkno
   if (command.trim() === "") return false;
   if (input.run_in_background === true) return false;
   if (SHELL_STATE.test(command)) return false;
+  if (FILE_READ.test(command)) return false;
   if (command.includes(runScript) || /\bnm\.ts\b.*\brun\b/.test(command)) return false;
   return true;
 }

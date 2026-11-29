@@ -63,7 +63,10 @@ calls carry none of it. The code is in `src/engine/lean-runner.ts` and `src/tool
     ANSI and carriage-return redraws removed, repeated and progress lines collapsed, then the first 30 lines, up to 40
     failure lines from the middle, the last 60 lines, a notice of exactly how many lines and bytes were left out, and
     the exit code. The script exits with the command's own code. Commands that change the shell (`cd`, `export`,
-    `source`...), background commands and commands already shortened are left as written. If the hook fails it
+    `source`...), file reads (`cat`, `head`, `tail`, `sed`, `nl`, `diff`, `git diff/show/blame`), background commands
+    and commands already shortened are left as written. (First live run, 2026-11-29: the progress-bar rule read
+    indented code as a bar and dropped a loop header from `cat`'s output; the rule is now anchored to whole lines and
+    file reads are not filtered.) If the hook fails it
     prints nothing, and the command runs unchanged.
   - *The instruction:* the skill also says that output arriving unshortened and long should go through the existing
     F114 `nm run --`.

@@ -103,7 +103,7 @@ Each step is cheap before the next costs more; stop at any surprise.
 
 1. **Hook and accounting (Haiku, a few calls).** The paused run in the scratch repository, or any tiny repository with a
    noisy test: `NEUROMESH_ENABLE=lean-runner neuromesh run --preset solo-haiku "..."`. Pass: the Bash tool results in
-   the stream log carry lean-run's shortened output, and `tokens` has all five fields in the run record.
+   the stream log carry lean-run's shortened output, and the run record has F137's four token fields.
 2. **Prefix reuse (Haiku, 4 calls).** The same one-line request twice within a minute, with and without
    `--exclude-dynamic-system-prompt-sections`: compare the first call's `cache_read_input_tokens`. In the saved runs the
    first call re-created about 9k of its 14k tokens and that was 11 to 19% of a run's quota units; if the flag turns
