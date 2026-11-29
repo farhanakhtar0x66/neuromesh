@@ -173,3 +173,26 @@ cost. F144 (`temporal-claude-full`) puts the solo prompt back for both, with F14
 Laya's advice on the 10: escalate on every one (`escalate_opus` 7, `escalate_sonnet` 3; `auto` on 4), including the
 Haiku passes; the first call timed out (5 s) on a sidecar idle for 7 hours, the rest answered in about 0.6 s.
 
+## `temporal-claude-full` (F144) on the three issues in question (2026-11-29, `swl-tfull-3`)
+
+| Issue | `temporal-claude` (lean) | `temporal-claude-full` | Solo Opus |
+| --- | --- | --- | --- |
+| a2a-python-414 | lean Opus, fail, 96,120 | Opus, **pass**, 145,394 | pass, 133,786 |
+| a2a-python-443 | lean Opus, fail, 117,394 | Haiku (edited by call 8), fail, 20,844 | pass, 121,052 |
+| pycasbin-392 | lean Opus, pass, 132,878 | Opus, pass, 156,061 | not run; Haiku alone passes |
+
+With the solo prompt Opus resolved 414. On 443 Haiku broke the same existing test the lean Opus broke
+(`test_build_populate_true_with_reference_task_ids`: the fix passes the new context to the task store everywhere,
+where the reference fix leaves the request-context builder alone); only running that existing test file catches it.
+With the map, Haiku still had not edited pycasbin by call 8. Opus with the solo prompt cost more than the lean one
+(about 121k and 134k units after Haiku's probe, against 72k and 111k).
+
+**The checks decide what an edit is worth.** 10 of the 23 issues have only `compileall` as their check while working
+(their covering test files fail on the seed), and 3 of the 4 issues solo Opus resolves and Haiku alone does not are
+among them. On those, F143's "edited: Haiku finishes" has nothing to judge Haiku's work by. Replayed offline at call 8
+on 40 Haiku runs over 21 issues with a solo-Opus run: F143 as built 16.3 resolved against solo Opus's 15.7 at 75.3% of
+its quota; never keeping Haiku when the checks are `compileall` only, 17.3 at 86.0%; keeping it there only when it
+finished on its own, 16.3 at 79.8%. The gain is one run of one issue (443, the one that failed live), so it is not
+adopted: a candidate, to be judged on issues it was not tuned on. In a real project the checks are its own test suite;
+`compileall` alone is this eval's fallback.
+
