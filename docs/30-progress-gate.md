@@ -214,3 +214,16 @@ adopted: a candidate, to be judged on issues it was not tuned on. In a real proj
    files across the four enforcer variants. Laya was advice only and routed nothing. Haiku alone (swl-haiku-1, which
    resolved it) made its first edit at tool call 10: just past the cap.
 
+## all23 on `temporal-claude-full` (2026-11-30 to 12-01, `swl-tfull-all23-1`, cap 8, Laya as advice)
+
+Before it, an offline sweep of the cap on the 40 Haiku runs: 8 calls 16.3 resolved at 75.3% of solo Opus's quota; 10
+calls 12.7 at 61.9%; 12 and 14 calls 11.0 at 53.5%. A later cap keeps more slow Haiku failures on Haiku; 8 stays.
+
+Result: 10 of 23 resolved, no engine failure, 2 h 46 min. On the 18 issues solo Opus ran (swl-opus-1/2): **5 against
+6**, at 75.3% of its quota (estimate). On the other 5, 5 resolved (Haiku alone: 5). Routes: Haiku kept 15, Opus took 8.
+Against solo Opus: one gain (electrum-10172, Haiku), two losses: a2a-443 (Haiku kept it on its edit and broke an
+existing test only `compileall` guards) and pint-2194 (Opus in the clean room passed 1 of 2 target tests; it resolved
+pint in canary3 and swl-opus-1, so run noise). The subscription's weekly window went from 27% to 29% over the run; the
+5-hour window reset during it (11% before, 18% after). QuantEcon-797 is recorded as a grading error (the grader was
+stopped by a signal after printing SCORE 7/14, most likely the 10-minute limit in its last step); unresolved either way.
+
