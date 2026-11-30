@@ -196,3 +196,21 @@ finished on its own, 16.3 at 79.8%. The gain is one run of one issue (443, the o
 adopted: a candidate, to be judged on issues it was not tuned on. In a real project the checks are its own test suite;
 `compileall` alone is this eval's fallback.
 
+## Three offline checks (2026-11-30, no Claude call; Laya is the local sidecar)
+
+1. **Laya-gated `compileall` rule.** Keep Haiku on a `compileall`-only issue only when Laya says cheap_will_resolve
+   true (auto) and has_implied_invariants false (auto). Uncalibrated Laya confirmed it on none of the 40 Haiku runs:
+   it answers has_implied_invariants true (auto) on all of them. So the rule equals the plain ban: 17.3 resolved at
+   86.0%, against F143 as built at 16.3 and 75.3%.
+2. **Why the lean Opus missed a2a-414 and -443 (solo Opus resolved both).** (b) The output filter shortened nothing
+   in either run. (c) No fresh-session reset: one session each (11 and 18 turns); the reset applies only to follow-up
+   turns from the 22nd. (a) No instruction stopped it testing, but on 443 its one attempt to run code in the container
+   failed (`ModuleNotFoundError: httpx` from a bare `python -c`); it concluded the environment lacked dependencies,
+   checked with `compileall` (the task's check), saw it pass and stopped. Solo Opus met the same environment and found
+   how to run pytest through the wrapper. On 414 the lean Opus ran nothing, and neither did solo Opus, which still
+   resolved it; with the solo prompt (F144) Opus resolved it too. Nothing in the traces ties 414 to the filter or the
+   reset.
+3. **pycasbin-392.** Both live probes (lean and solo prompt) hit the call-8 cap with no edit, after reading 6 to 7
+   files across the four enforcer variants. Laya was advice only and routed nothing. Haiku alone (swl-haiku-1, which
+   resolved it) made its first edit at tool call 10: just past the cap.
+
