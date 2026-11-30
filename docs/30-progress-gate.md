@@ -227,3 +227,27 @@ pint in canary3 and swl-opus-1, so run noise). The subscription's weekly window 
 5-hour window reset during it (11% before, 18% after). QuantEcon-797 is recorded as a grading error (the grader was
 stopped by a signal after printing SCORE 7/14, most likely the 10-minute limit in its last step); unresolved either way.
 
+## Double dips and Laya's calibration (2026-12-01, offline, no Claude call)
+
+**Haiku after call 8.** In `swl-tfull-all23-1` only one kept issue went past its 8-call probe: intelmq-2632, 6 more
+calls and 10,422 units (0.49% of solo Opus's units on the 18 shared issues). Every other kept issue ended with the
+probe and was judged by the checks. A cap of 14 to 16 calls or 2 failed check cycles after the first edit would change
+no run, help no pass and hurt none. Tuxemon-3068's cost was not Haiku continuing: its probe hung after 3 model calls
+until the 40-minute turn limit (49 minutes), was read as "finished without changing a file", and went to Opus. The
+real double dip is the probe on the issues Opus then takes: 184,523 units on 9 of the 18 shared issues, 8.7% of solo
+Opus's units.
+
+**Laya, calibrated (out of fold).** Laya 0.5.6 calibrates by temperature scaling and histogram binning (`fit_binning`
+wants 200 rows per bucket; the SWE-bench-Live history has 58 Haiku samples), both monotone maps of its probability, so
+the best they can do is a threshold on it. Learned on all issues but one and scored on the one left out:
+
+| Question | Progress gate | Calibrated Laya |
+| --- | --- | --- |
+| Rank Haiku's own outcome (58 samples), AUC | 0.72 (edited or finished by call 8) | 0.71 (cheap_will_resolve) |
+| Keep or escalate, 48 samples with a solo-Opus run | 18.3 resolved vs 17.7 at 68.1% | 16.7 at 104.4% (alone); 16.3 at 91.6% (with the gate) |
+| Sonnet or Opus for an escalation, 16 issues with both solo runs | always Opus: 6.7 resolved | 6.0 at 72.3% of always-Opus units (always Sonnet: 5.0 at 42.0%) |
+
+Laya's raw scores rank about as well as the gate's single fact, but the threshold does not carry from one set of
+issues to the next. The Sonnet split rests on 2 issues that need Opus (a2a-414, black-4720): too few to learn from, and
+out of fold it loses 0.7 of an issue. Laya stays out of routing; its advice stays logged.
+
