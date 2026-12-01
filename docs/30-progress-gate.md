@@ -251,3 +251,17 @@ Laya's raw scores rank about as well as the gate's single fact, but the threshol
 issues to the next. The Sonnet split rests on 2 issues that need Opus (a2a-414, black-4720): too few to learn from, and
 out of fold it loses 0.7 of an issue. Laya stays out of routing; its advice stays logged.
 
+## Verdict for v0.4 (2026-12-01)
+
+| | Decision | Evidence |
+| --- | --- | --- |
+| F143's call-8 progress gate | **Kept** | Offline 16.3 resolved against solo Opus's 15.7 at 75.3%; a later cap (10 to 14 calls) resolves 11.0 to 12.7. Live all23: 5 against 6 on the 18 shared issues at 75.3%. |
+| F144 solo prompt (`temporal-claude-full`) | **Kept**, the temporal preset to use | The lean prompt lost a2a-414 and -443 where solo Opus resolved them; with the solo prompt Opus resolved 414. |
+| F145 probe time limits | **Added** | Tuxemon-3068's probe hung 49 minutes and was read as finished; now 5 minutes wall clock, 2 without output, then `probe.timeout` and the clean room. |
+| A cap on Haiku after it is kept | **Cut** | Only one kept issue in all23 went past its probe (6 calls, 0.49% of solo Opus's units); a cap of 14 to 16 calls changes no run. |
+| Laya routing (F139) | **Cut** to opt-in research | Out of fold: 16.7 resolved at 104.4% alone, 16.3 at 91.6% with the gate, against the gate's 18.3 at 68.1%; the Sonnet split loses 0.7 of an issue. |
+| A `compileall`-only ban on keeping Haiku | Not adopted, a candidate | +1 resolved offline (one issue, a2a-443) at about 11 points more quota. |
+
+`cascade-claude` stays the default preset until `temporal-claude-full` has been used on real daily work and judged in
+the usage log. Remaining open: the probe's 8 calls on issues Opus then takes (8.7% of solo Opus's units in all23).
+

@@ -1040,3 +1040,13 @@ idle timeout, 10-second linger after a final event, one retry on network errors)
 4. A harder benchmark: tasks Luna fails alone, so that escalation and the
    tester can be shown to earn their cost.
 5. A write sandbox on Linux (bubblewrap), where only Codex is confined today.
+81. **v0.4 temporal cascade, final form (2026-11-29 to 12-01; F144, F145, docs/30).** Live on SWE-bench-Live: the lean
+    clean room (F136) lost two issues solo Opus resolves, so `temporal-claude-full` (F144) gives Haiku's probe and the
+    clean-room Opus the solo prompt. all23 on it: 10 of 23 resolved; 5 against solo Opus's 6 on the 18 shared issues
+    at about 75% of its quota (estimate); the weekly window moved from 27% to 29%. Offline: the call-8 gate beats caps
+    of 10 to 14; a cap on Haiku after it is kept changes no run; calibrated Laya, out of fold, does not beat the gate
+    and cannot split Sonnet from Opus, so Laya is opt-in research (asked only with `laya-gate` on and
+    `NEUROMESH_LAYA_URL` set). F145 gives the probe its own limits (5 minutes, 2 without output) after a probe hung
+    49 minutes (Tuxemon-3068); a timed-out probe is recorded as `probe.timeout` and escalated. `cascade-claude` stays
+    the default until `temporal-claude-full` is judged on real work.
+

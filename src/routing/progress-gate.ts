@@ -36,9 +36,9 @@ export function madeEdit(turns: Pick<CheapTurn, "tools" | "modifiedFiles">[]): b
  * The gate. `finished`: the cheap turn ended on its own within the cap (its answer is in; the checks judge it).
  * Otherwise an edit keeps the work on the cheap model and no edit sends it to the expert.
  */
-export function progressGate(turns: Pick<CheapTurn, "tools" | "capped" | "modifiedFiles">[], tier = "the cheap model", escalateTo: "senior" | "expert" = "expert"): GateResult & { edited: boolean } {
+export function progressGate(turns: Pick<CheapTurn, "tools" | "capped" | "modifiedFiles" | "timedOut">[], tier = "the cheap model", escalateTo: "senior" | "expert" = "expert"): GateResult & { edited: boolean } {
   const edited = madeEdit(turns);
-  const finished = turns.length > 0 && turns.at(-1)!.capped !== true;
+  const finished = turns.length > 0 && turns.at(-1)!.capped !== true && turns.at(-1)!.timedOut !== true;
   if (finished) return { action: "continue_cheap", reason: `${tier} finished within its first turns`, conformalAuto: false, edited };
   if (edited) return { action: "continue_cheap", reason: `${tier} has started changing files: it found where the work is, so it finishes`, conformalAuto: false, edited };
   return escalateTo === "senior"

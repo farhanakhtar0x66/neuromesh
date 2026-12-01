@@ -46,6 +46,8 @@ export interface CheapTurn {
   modifiedFiles?: string[];
   /** The turn stopped at its turn cap. */
   capped?: boolean;
+  /** [F145 probe-timeout] The turn ran out of time or stalled (no output), so it did not finish on its own. */
+  timedOut?: boolean;
 }
 
 const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);

@@ -189,6 +189,11 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
   const fullDice = dice(seed + 3_141_592);
   const withFullPrompt = withTemporal && fullDice.chance(0.4);
   const fullNoLean = withFullPrompt && fullDice.chance(0.5);
+  // [F145 probe-timeout] Seen in a real run (2026-11-30, Tuxemon-3068): the cheap probe hung after 3 model calls until the
+  // 40-minute turn limit. A fifth of temporal runs get a probe that never answers, under a probe limit far below the
+  // run's turn limit (own dice).
+  const probeHangs = withTemporal && dice(seed + 4_242_421).chance(0.2);
+  let probeHung = false;
   // [F12 context-packet] [F100 start-here] A fifth of the repositories track a link to a folder and a broken link, which
   // git ls-files lists as paths, as it does a submodule (ansible__molecule-4534: both features crashed with EISDIR). Own dice.
   const awkwardPaths = dice(seed + 2_222_221).chance(0.2);
@@ -252,7 +257,7 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
     description: "",
     mode: ((m: "solo" | "team") => (withLead ? "team" : withTemporal ? "solo" : m))(d.pick(["solo", "team", "team"] as const)),
     // [F140 temporal-cascade]
-    temporal: withTemporal ? { cheap: { backend: "fake", model: "t-cheap", tier: "worker" }, senior: { backend: "fake", model: "t-senior", tier: "worker" }, expert: EXPERT, ...temporalCaps, ...(withProgress ? { escalateTo } : {}) } : undefined,
+    temporal: withTemporal ? { cheap: { backend: "fake", model: "t-cheap", tier: "worker" }, senior: { backend: "fake", model: "t-senior", tier: "worker" }, expert: EXPERT, ...temporalCaps, ...(withProgress ? { escalateTo } : {}), ...(probeHangs ? { probeTimeoutMinutes: 0.001 } : {}) } : undefined,
     roles,
     repairs: d.int(0, 2),
     maxTasks: d.int(2, 5),
@@ -313,7 +318,7 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
   const netDice = dice(seed + 3_333_331);
   const outageFrom = netDice.chance(0.08) && !options.resume ? netDice.int(0, 10) : -1;
   // Good agents on a run nobody stopped: the engine must then waste nothing.
-  const calm = trouble === "none" && outageFrom < 0 && interruptAt < 0 && options.killAt === undefined && !options.resume;
+  const calm = trouble === "none" && !probeHung && outageFrom < 0 && interruptAt < 0 && options.killAt === undefined && !options.resume;
   // After a kill the agents draw from a new sequence; the scenario above is the same one.
   if (options.resume) d = dice(seed + 7_777_777);
   const scenario = `files=${fileCount}${withChecks ? (greenStart ? " green" : "") : " no-checks"} mode=${preset.mode} ladder=${rungs}${seniorRungs > 0 ? `+${seniorRungs}` : ""} tester=${roles.tester ? "y" : "n"}${withLead ? ` lead=${leadReviews}` : ""} expert=${expertShape}${pricedExpert ? "$" : ""} briefer=${briefer} brief=${preset.brief} repairs=${preset.repairs} par=${preset.maxParallel} budget=${preset.expertBudgetUsd ?? "-"}${withCascade ? ` cascade(grunt=${gruntRungs},bp=${preset.cascade?.blueprint ? "y" : "n"},max=${preset.cascade?.maxEscalations})` : ""}${quotaShift ? ` shift>${quotaShift.above}` : ""} trouble=${trouble} interrupt=${interruptAt}${outageFrom >= 0 ? ` offline>${outageFrom}` : ""} off=[${off.slice(1).join(",")}] "${prompt.slice(0, 28)}"`;
@@ -665,7 +670,10 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
         timer = setTimeout(() => resolve({ stop: "timeout", exitCode: null }), request.timeoutMs);
       });
       try {
-        return base(await Promise.race([Promise.resolve().then(() => act(request, index)), cancelled, timedOut]));
+        // [F145 probe-timeout] The run's first cheap turn (the probe) never answers.
+        const hang = probeHangs && !probeHung && request.model === "t-cheap" && request.maxTurns !== undefined;
+        if (hang) probeHung = true;
+        return base(await Promise.race([hang ? never : Promise.resolve().then(() => act(request, index)), cancelled, timedOut]));
       } finally {
         clearTimeout(timer);
       }
@@ -797,6 +805,12 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
         if (e.edited === true && !logged) broke("the progress gate saw an edit that no cheap turn's log shows");
       }
       if (gateDecided && temporal.laya === "ok") broke("under the progress gate Laya routed the task");
+      // [F145 probe-timeout] A probe that ran out of time is recorded as such and never kept on the cheap model.
+      if (probeHung && !off.includes("probe-timeout") && state.status !== "paused") {
+        const timedOut = events.find((e) => e.type === "probe.timeout");
+        if (!timedOut) broke("a hung probe was not recorded as probe_timeout");
+        if (temporal.action === "continue_cheap") broke("a hung probe's task stayed on the cheap model");
+      }
     }
     // [F138 structural-probe] The probe never throws and never overruns: when on, it is there, within its deadline.
     if (state.features?.includes("structural-probe")) {
@@ -818,20 +832,20 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
         }
       }
       // [F118 keep-checks] A check that ran before the work started is never quietly dropped.
-      if (withChecks && state.baseline?.some((b) => b.status === "passed" || b.status === "failed") && state.outcome?.checks === "none" && state.tasks.some((t) => t.status === "passed")) broke("a check that ran at the start was dropped: the run finished with no checks");
+      if (withChecks && !off.includes("keep-checks") && state.baseline?.some((b) => b.status === "passed" || b.status === "failed") && state.outcome?.checks === "none" && state.tasks.some((t) => t.status === "passed")) broke("a check that ran at the start was dropped: the run finished with no checks");
       // [F117 empty-done] A task that passed with no change was asked once whether its edits landed.
       for (const t of state.tasks) {
         const builds = state.attempts.filter((a) => a.task === t.id && a.role !== "tester" && a.kind !== "blind" && a.kind !== "reproduce" && a.kind !== "plan");
         if (!off.includes("empty-done") && t.status === "passed" && (t.files ?? []).length === 0 && builds.length === 1 && state.tasks.length === 1) broke(`task ${t.id} passed with no change after one turn that said it was done`);
       }
       // [F119 green-checks] Checks that all passed before the work cannot tell whether a fix or feature was done: a tester reviews.
-      if (greenStart && withChecks && roles.tester && preset.test === "no-checks" && !off.includes("green-checks") && state.brief && !["trivial", "refactor"].includes(state.brief.kind) && trouble === "none" && outageFrom < 0 && interruptAt < 0) {
+      if (greenStart && withChecks && roles.tester && preset.test === "no-checks" && !off.includes("green-checks") && state.brief && !["trivial", "refactor"].includes(state.brief.kind) && trouble === "none" && !probeHung && outageFrom < 0 && interruptAt < 0) {
         if (state.tasks.some((t) => t.status === "passed" && !t.escalated) && !state.attempts.some((a) => a.role === "tester")) broke("work that no check could verify (every check passed before it started) was accepted without a review");
       }
-      if (trouble === "none" && outageFrom < 0 && interruptAt < 0 && withChecks && state.outcome?.checks !== "passed") broke(`every agent did its work, yet the checks ${state.outcome?.checks}`);
-      if (trouble === "none" && outageFrom < 0 && interruptAt < 0 && state.tasks.some((t) => t.status === "failed")) broke(`every agent did its work, yet task ${state.tasks.find((t) => t.status === "failed")!.id} failed: ${state.tasks.find((t) => t.status === "failed")!.error}`);
+      if (trouble === "none" && !probeHung && outageFrom < 0 && interruptAt < 0 && withChecks && state.outcome?.checks !== "passed") broke(`every agent did its work, yet the checks ${state.outcome?.checks}`);
+      if (trouble === "none" && !probeHung && outageFrom < 0 && interruptAt < 0 && state.tasks.some((t) => t.status === "failed")) broke(`every agent did its work, yet task ${state.tasks.find((t) => t.status === "failed")!.id} failed: ${state.tasks.find((t) => t.status === "failed")!.error}`);
     }
-    if (trouble === "none" && outageFrom < 0 && interruptAt < 0 && state.status !== "finished") broke(`every agent did its work, yet the run ${state.status}: ${state.reason}`);
+    if (trouble === "none" && !probeHung && outageFrom < 0 && interruptAt < 0 && state.status !== "finished") broke(`every agent did its work, yet the run ${state.status}: ${state.reason}`);
     // Good work is not redone, repaired or sent to the expert.
     if (calm) {
       // [F140 temporal-cascade] Laya is part of the world here, like the agents: when its gate orders more turns (a
@@ -1100,6 +1114,7 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
   // [F140 temporal-cascade]
   for (const e of events) {
     if (e.type === "laya.decided") seen.add(`temporal ${String(e.action)}${e.status === "ok" ? "" : " (laya unavailable)"}${e.advisory ? " (advice)" : ""}`);
+    if (e.type === "probe.timeout") seen.add("probe timeout (escalated)");
     if (e.type === "progress.decided") seen.add(`progress ${String(e.action)}${e.edited ? " (edited)" : ""}`);
     if (e.type === "temporal.stage" && e.stage === "cleanroom_reset_done") seen.add("temporal clean room");
   }

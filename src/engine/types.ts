@@ -182,6 +182,10 @@ export interface TemporalConfig {
   continueMaxTurns: number;
   /** [F143 progress-gate] Who takes a task the cheap model has not started changing: the expert (default) or the senior. */
   escalateTo?: "senior" | "expert";
+  /** [F145 probe-timeout] The probe's wall-clock limit, in minutes (default 5); a stall retry fits inside it. */
+  probeTimeoutMinutes?: number;
+  /** [F145 probe-timeout] The probe is stopped after this long with no output, in minutes (default 2). */
+  probeIdleMinutes?: number;
 }
 
 /** [F140 temporal-cascade] A temporal task's progress. */

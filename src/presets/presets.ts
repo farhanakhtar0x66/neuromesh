@@ -203,7 +203,15 @@ function temporalConfig(raw: unknown, file: string): TemporalConfig {
     trivialMaxTurns: turns(t.trivialMaxTurns, "trivialMaxTurns", 6),
     continueMaxTurns: turns(t.continueMaxTurns, "continueMaxTurns", 6),
     ...(t.escalateTo === undefined ? {} : { escalateTo: escalateTo(t.escalateTo, file) }),
+    ...(t.probeTimeoutMinutes === undefined ? {} : { probeTimeoutMinutes: minutes(t.probeTimeoutMinutes, "probeTimeoutMinutes", file) }),
+    ...(t.probeIdleMinutes === undefined ? {} : { probeIdleMinutes: minutes(t.probeIdleMinutes, "probeIdleMinutes", file) }),
   };
+}
+
+/** [F145 probe-timeout] A time limit in minutes: a positive number, at most a day (fractions allowed). */
+function minutes(v: unknown, name: string, file: string): number {
+  if (!(typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 1440)) throw new Error(`Preset ${file}: temporal ${name} must be a number of minutes above 0, at most 1440`);
+  return v;
 }
 
 /** [F104 quota-shift] */

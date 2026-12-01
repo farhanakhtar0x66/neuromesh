@@ -1,6 +1,6 @@
 {
   "name": "temporal-claude-full",
-  "description": "Experimental (v0.4, F144, 2026-11-29): temporal-claude with the prompt a solo run gets. Claude Haiku 5.5 high works the whole request for its first 8 model calls with the repository map, as in the solo runs F143's rule was measured on; F143's progress gate then keeps it on Haiku if it has changed a file other than a test, or discards its edits and gives the task to Claude Opus 5.5 medium in a clean room with the solo prompt and F141's verified facts. No lean runner (F136): the first live all23 issues showed its clean room skipping the tests and failing two issues solo Opus resolves. Not measured live.",
+  "description": "Experimental (v0.4; F140, F143, F144, F145). The temporal cascade on one Claude plan with the prompt a solo run gets. Claude Haiku 5.5 high works the whole request for its first 8 model calls, within 5 minutes (F145); if it has changed a file other than a test by then it finishes (F143), otherwise its edits are discarded and Claude Opus 5.5 medium solves the task in a clean room with the solo prompt and F141's verified facts. A probe that runs out of time goes to Opus too. Laya is not asked. SWE-bench-Live all23 (2026-12-01): 10 of 23 resolved; on the 18 issues solo Opus ran, 5 against its 6 at about 75% of its quota (an estimate). Not the default: cascade-claude stays the default until this is judged on real work.",
   "mode": "solo",
   "worker": {
     "tier": "worker",

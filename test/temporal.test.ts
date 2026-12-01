@@ -615,3 +615,71 @@ test("[F143] the escalation line names the tier that takes the task", async () =
   assert.match(String(formatEvent({ ...(base as object), solver: "expert" } as never)), /to the expert: x/);
   assert.match(String(formatEvent(base)), /to the expert: x/);
 });
+
+// ---------------------------------------------------------------------------
+// [F145 probe-timeout] Seen live: Tuxemon-3068's probe hung after 3 model calls until the 40-minute turn limit.
+
+test("[F145] a probe that runs out of time is recorded as probe_timeout and goes to Opus in a clean room", async () => {
+  const seen: { model?: string; timeoutMs: number; idleMs?: number; poison: boolean }[] = [];
+  const run = await runTemporal(coupledApp(), "the app sometimes shows stale data after a refresh, make it more robust", (req) => {
+    seen.push({ model: req.model, timeoutMs: req.timeoutMs, idleMs: req.idleMs, poison: existsSync(join(req.cwd, "poison.js")) });
+    if (req.model === HAIKU) {
+      writeLog(req, edits(req.cwd, 3));
+      writeFileSync(join(req.cwd, "poison.js"), `// ${POISON}\n`);
+      return { stop: "timeout", exitCode: null, usage: { calls: 3 } };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("versioned the store");
+  }, "", { turnTimeoutMs: 60 * 60_000 }, loadPreset("temporal-claude-full"));
+  assert.equal(run.state.status, "finished", run.state.reason);
+  assert.deepEqual(seen.map((s) => s.model), [HAIKU, OPUS]);
+  assert.ok(seen[0]!.timeoutMs <= 5 * 60_000 && seen[0]!.timeoutMs > 4 * 60_000, `the probe has its own 5-minute limit, not the run's (${seen[0]!.timeoutMs})`);
+  assert.equal(seen[0]!.idleMs, 2 * 60_000, "and a 2-minute no-output limit");
+  assert.equal(seen[1]!.timeoutMs, 60 * 60_000, "the solver keeps the run's turn limit");
+  assert.equal(seen[1]!.poison, false, "the probe's edits were discarded");
+  const timedOut = run.events.find((e) => e.type === "probe.timeout")!;
+  assert.equal(timedOut.feature, "F145");
+  assert.equal(timedOut.calls, 3);
+  assert.ok(!run.events.some((e) => e.type === "progress.decided"), "a timed-out probe is not judged as finished or edited");
+  assert.match(run.state.tasks[0]!.temporal!.reason ?? "", /probe_timeout/);
+  assert.equal(run.state.tasks[0]!.temporal!.action, "escalate_opus");
+});
+
+test("[F145] a stalled probe is retried once inside its deadline, then escalated as probe_timeout", async () => {
+  const models: (string | undefined)[] = [];
+  const run = await runTemporal(coupledApp(), "make the store versioned", (req) => {
+    models.push(req.model);
+    if (req.model === HAIKU) return { stop: "error", exitCode: null, detail: "stalled: no output for 2 minutes" };
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("done");
+  }, "", {}, loadPreset("temporal-claude-full"));
+  assert.equal(run.state.status, "finished", run.state.reason);
+  assert.deepEqual(models, [HAIKU, HAIKU, OPUS], "one transient retry, then the solver");
+  assert.ok(run.events.some((e) => e.type === "probe.timeout"));
+});
+
+test("[F145] probe limits are validated in presets", () => {
+  const p = loadPreset("temporal-claude-full");
+  for (const bad of [0, -1, "5", 2000]) assert.throws(() => validatePreset({ ...p, temporal: { ...p.temporal!, probeTimeoutMinutes: bad as never } }, "t.json"), /probeTimeoutMinutes/);
+  assert.equal(validatePreset({ ...p, temporal: { ...p.temporal!, probeTimeoutMinutes: 0.5, probeIdleMinutes: 1 } }, "t.json").temporal!.probeTimeoutMinutes, 0.5);
+});
+
+test("[F139] Laya is never asked unless an address is configured; temporal-claude-full asks it nothing by default", async () => {
+  laya.requests.length = 0;
+  const script = (req: AgentRequest) => {
+    if (req.model === HAIKU) {
+      writeLog(req, edits(req.cwd, 8));
+      return { ...report("searching"), capped: true, sessionId: "h1" };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "export const state = {}; // versioned\n");
+    return report("done");
+  };
+  const byDefault = await runTemporal(coupledApp(), "make the store versioned", script, laya.url, {}, loadPreset("temporal-claude-full"));
+  assert.equal(byDefault.state.status, "finished", byDefault.state.reason);
+  assert.equal(laya.requests.length, 0, "laya-gate is off in temporal-claude-full");
+  const p = loadPreset("temporal-claude-full");
+  const noAddress = await runTemporal(coupledApp(), "make the store versioned", script, "", {}, { ...p, enable: [...(p.enable ?? []), "laya-gate"] });
+  assert.equal(noAddress.state.status, "finished", noAddress.state.reason);
+  assert.equal(laya.requests.length, 0, "laya-gate on, but no address configured");
+  assert.ok(!noAddress.events.some((e) => e.type === "laya.decided"));
+});

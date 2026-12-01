@@ -259,6 +259,9 @@ const BUDGET_CUT = "stopped: the expert budget was reached during this turn";
 const EARLY_EXIT = "stopped: the developer judged the task beyond it";
 /** A tool that prints nothing for this long has stalled; the turn is stopped and retried once. */
 const IDLE_MS = 10 * 60_000;
+/** [F145 probe-timeout] The temporal probe's default limits: wall clock, and no output. */
+const PROBE_TIMEOUT_MINUTES = 5;
+const PROBE_IDLE_MINUTES = 2;
 const MAX_CONFLICTS = 2;
 /** [F63 scout-facts] The scout's own time limit. */
 const SCOUT_MS = 4 * 60_000;
@@ -1008,6 +1011,10 @@ interface TurnRequest {
   lean?: boolean;
   /** [F140 temporal-cascade] The session's turn cap (Claude Code's --max-turns). */
   maxTurns?: number;
+  /** [F145 probe-timeout] Stop the turn after this long with no output (default IDLE_MS). */
+  idleMs?: number;
+  /** [F145 probe-timeout] A wall-clock deadline (epoch ms) for the turn and any retry of it. */
+  deadline?: number;
 }
 
 interface TurnResult {
@@ -1148,13 +1155,14 @@ async function turn(run: RunCtx, req: TurnRequest): Promise<TurnResult> {
     let result = await once(run, req, config, backend, prompt, sameSession ? req.resume?.sessionId : undefined);
 
     // A dropped connection or an overloaded service: try the same turn once more.
-    if (result.stop === "error" && result.detail !== BUDGET_CUT && TRANSIENT.test(result.detail ?? "") && !run.signal.aborted) {
+    const timeLeft = (): boolean => req.deadline === undefined || Date.now() < req.deadline;
+    if (result.stop === "error" && result.detail !== BUDGET_CUT && TRANSIENT.test(result.detail ?? "") && !run.signal.aborted && timeLeft()) {
       log.emit("note", { message: `The ${req.role}'s connection failed (${(result.detail ?? "").slice(0, 80)}); trying once more.` });
       result = await once(run, req, config, backend, prompt, sameSession ? req.resume?.sessionId : undefined);
     }
 
     // Resuming a session can fail (an expired or unknown id): one fresh try.
-    if (sameSession && result.stop === "error" && result.detail !== BUDGET_CUT && !UNAVAILABLE.test(result.detail ?? "") && !run.signal.aborted) {
+    if (sameSession && result.stop === "error" && result.detail !== BUDGET_CUT && !UNAVAILABLE.test(result.detail ?? "") && !run.signal.aborted && timeLeft()) {
       log.emit("note", { message: "Could not continue the agent's session; starting a fresh one." });
       result = await once(run, req, config, backend, req.freshPrompt ?? req.prompt, undefined);
     }
@@ -1245,8 +1253,8 @@ async function once(run: RunCtx, req: TurnRequest, config: RoleConfig, backend: 
     writable: isOn("write-sandbox") ? (req.access === "write" ? [req.cwd, join(state.repo, ".git", "worktrees"), join(state.repo, ".git", "objects")] : []) : undefined,
     outputSchema: req.schema,
     resumeSessionId,
-    timeoutMs: Math.min(state.turnTimeoutMs, req.timeoutMs ?? Number.POSITIVE_INFINITY),
-    idleMs: IDLE_MS,
+    timeoutMs: Math.min(state.turnTimeoutMs, req.timeoutMs ?? Number.POSITIVE_INFINITY, req.deadline !== undefined ? Math.max(1, req.deadline - Date.now()) : Number.POSITIVE_INFINITY),
+    idleMs: req.idleMs ?? IDLE_MS,
     logPath,
     signal: AbortSignal.any([run.signal, turnStop.signal]),
     onActivity: (a) => log.emit("agent.activity", { task: req.task, role: req.role, activity: a.kind, summary: a.summary }),
@@ -3860,6 +3868,15 @@ async function driveTask(run: RunCtx, task: TaskState): Promise<Stop | undefined
 /** One Laya client per run: its health result is kept across the run's decisions. */
 const LAYA_CLIENTS = new Map<string, LayaClient>();
 
+/**
+ * [F139 laya-gate] Laya is research, not a runtime dependency: it is asked only when an address is configured (the
+ * run's context or NEUROMESH_LAYA_URL), even with laya-gate on. Out of fold it did not beat F143's call-8 gate
+ * (docs/30, 2026-12-01).
+ */
+function layaConfigured(run: RunCtx): boolean {
+  return Boolean(run.ctx.layaUrl || process.env.NEUROMESH_LAYA_URL);
+}
+
 function layaFor(run: RunCtx): LayaClient {
   const known = LAYA_CLIENTS.get(run.state.id);
   if (known) return known;
@@ -3925,7 +3942,9 @@ function cheapTurnOf(state: RunState, task: TaskState, result: AgentResult | und
   // [F143 progress-gate] Files that existed at the base and now differ, however they were changed (an edit tool or a
   // shell command; Sonnet usually edits through Bash). snapshot() has just staged everything, so the index is current.
   const modified = changed.length > 0 ? (tryGit(task.worktree, "diff", "--cached", "--name-only", "--diff-filter=M", task.base!) ?? "").split("\n").filter(Boolean) : [];
-  return { tools, calls: result?.usage.calls ?? attempt?.usage.calls, changedFiles: changed, modifiedFiles: modified, capped: result?.capped };
+  // [F145 probe-timeout] Out of time, or stopped for printing nothing: the turn did not finish on its own.
+  const timedOut = result !== undefined && (result.stop === "timeout" || (result.stop === "error" && /^stalled: /.test(result.detail ?? "")));
+  return { tools, calls: result?.usage.calls ?? attempt?.usage.calls, changedFiles: changed, modifiedFiles: modified, capped: result?.capped, ...(timedOut ? { timedOut } : {}) };
 }
 
 /** One temporal turn on the task's folder. */
@@ -3938,7 +3957,7 @@ function temporalPrompt(state: RunState, task: TaskState): string {
   return isOn("temporal-full-prompt") ? taskPrompt(state, task) : leanTaskPrompt(state);
 }
 
-async function temporalTurn(run: RunCtx, task: TaskState, o: { role: Role; config: RoleConfig; kind: AttemptKind; prompt: string; maxTurns?: number; resume?: string }): Promise<TurnResult> {
+async function temporalTurn(run: RunCtx, task: TaskState, o: { role: Role; config: RoleConfig; kind: AttemptKind; prompt: string; maxTurns?: number; resume?: string; idleMs?: number; deadline?: number }): Promise<TurnResult> {
   const { state } = run;
   healTask(run, task);
   const env = isOn("work-env") ? envNote(task.worktree) : "";
@@ -3958,6 +3977,8 @@ async function temporalTurn(run: RunCtx, task: TaskState, o: { role: Role; confi
     chain: [o.config],
     lean: isOn("lean-runner"),
     ...(o.maxTurns !== undefined ? { maxTurns: o.maxTurns } : {}),
+    ...(o.idleMs !== undefined ? { idleMs: o.idleMs } : {}),
+    ...(o.deadline !== undefined ? { deadline: o.deadline } : {}),
   });
   healTask(run, task);
   return out;
@@ -4025,7 +4046,10 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
           t.probeStarted = true;
           saveState(state);
           const trivial = probe?.trivialSelfContained === true;
-          const { result } = await temporalTurn(run, task, { role: "worker", config: cfg.cheap, kind: "probe", prompt: temporalPrompt(state, task), maxTurns: trivial ? cfg.trivialMaxTurns : cfg.probeMaxTurns });
+          // [F145 probe-timeout] The probe has its own limits, not the run's turn limit: real probes take under 2 minutes
+          // (40 measured, 0.0 to 1.8), and one hung for 49 minutes (Tuxemon-3068, 2026-11-30).
+          const limits = isOn("probe-timeout") ? { deadline: Date.now() + (cfg.probeTimeoutMinutes ?? PROBE_TIMEOUT_MINUTES) * 60_000, idleMs: (cfg.probeIdleMinutes ?? PROBE_IDLE_MINUTES) * 60_000 } : {};
+          const { result } = await temporalTurn(run, task, { role: "worker", config: cfg.cheap, kind: "probe", prompt: temporalPrompt(state, task), maxTurns: trivial ? cfg.trivialMaxTurns : cfg.probeMaxTurns, ...limits });
           const stop = temporalHeld(result, "worker");
           if (stop) {
             // The probe never ran: it is asked again on resume.
@@ -4048,6 +4072,17 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
     }
 
     if (t.stage === "probe_done") {
+      // [F145 probe-timeout] A probe that ran out of time is not judged at all: its edits are discarded and the task
+      // goes to the solver's clean room (the backend has already killed the tool's process group).
+      const lastTurn = t.cheapTurns.at(-1);
+      if (lastTurn?.timedOut && isOn("probe-timeout")) {
+        t.laya = "skipped";
+        t.reason = "the cheap model's probe ran out of time (probe_timeout)";
+        log.emit("probe.timeout", { feature: "F145", task: task.id, calls: lastTurn.calls ?? null, limitMinutes: cfg.probeTimeoutMinutes ?? PROBE_TIMEOUT_MINUTES, idleMinutes: cfg.probeIdleMinutes ?? PROBE_IDLE_MINUTES });
+        const stop = escalate(cfg.escalateTo === "senior" ? "escalate_sonnet" : "escalate_opus", t.reason);
+        if (stop) return stop.stop;
+        continue;
+      }
       const latest = task.latest ?? [];
       const failing = latest.filter((r) => r.status === "failed" || r.status === "timeout");
       const empty = (task.files ?? []).length === 0;
@@ -4063,7 +4098,7 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
       if (isOn("progress-gate")) {
         const pg = optional(run, "progress-gate", undefined, () => progressGate(t.cheapTurns, "the cheap model", cfg.escalateTo ?? "expert"));
         if (pg) {
-          if (isOn("laya-gate")) {
+          if (isOn("laya-gate") && layaConfigured(run)) {
             const advice = await optionalAsync(run, "laya-gate", { status: "unavailable" as const, route: "review" as const, reason: "F139 failed", ms: 0 }, () => layaFor(run).decideRouting(text));
             const g = evaluateGate(probe, advice, { tier: "the cheap model" });
             // Each question's answer as Laya gave it, for calibration against the outcome (value null: it did not say).
@@ -4074,7 +4109,7 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
           t.action = pg.action;
           t.reason = pg.reason;
           t.conformalAuto = false;
-          const finished = t.cheapTurns.at(-1)?.capped !== true;
+          const finished = t.cheapTurns.at(-1)?.capped !== true && t.cheapTurns.at(-1)?.timedOut !== true;
           log.emit("progress.decided", { feature: "F143", task: task.id, action: pg.action, edited: pg.edited, finished, calls: t.cheapTurns.at(-1)?.calls ?? null });
           if (pg.action === "continue_cheap") {
             if (clean) return merge(`the cheap model's change passes the checks (${pg.reason}).`);
@@ -4090,7 +4125,7 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
           continue;
         }
       }
-      const decision = isOn("laya-gate") ? await optionalAsync(run, "laya-gate", { status: "unavailable" as const, route: "review" as const, reason: "F139 failed", ms: 0 }, () => layaFor(run).decideRouting(text)) : { status: "unavailable" as const, route: "review" as const, reason: "F139 laya-gate is off", ms: 0 };
+      const decision = isOn("laya-gate") && layaConfigured(run) ? await optionalAsync(run, "laya-gate", { status: "unavailable" as const, route: "review" as const, reason: "F139 failed", ms: 0 }, () => layaFor(run).decideRouting(text)) : { status: "unavailable" as const, route: "review" as const, reason: isOn("laya-gate") ? "F139 no Laya address is configured (NEUROMESH_LAYA_URL)" : "F139 laya-gate is off", ms: 0 };
       const gate = evaluateGate(probe, decision, { tier: "the cheap model" });
       t.laya = decision.status === "ok" ? "ok" : "unavailable";
       t.action = gate.action;

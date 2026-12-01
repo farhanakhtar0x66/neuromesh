@@ -1,5 +1,10 @@
 # Laya as a local sidecar (F139)
 
+**Status (2026-12-01): research, opt-in, not a runtime dependency.** No preset asks Laya. With `--enable laya-gate`
+Neuromesh asks it only when an address is configured (`NEUROMESH_LAYA_URL`, or a test's context); otherwise it counts
+as unavailable and nothing is sent. Out of fold it did not beat F143's call-8 gate on keep-or-escalate, and it could
+not split escalations between Sonnet and Opus (docs/30, "Double dips and Laya's calibration").
+
 Built 2026-11-28, offline; the wire format was corrected the same day against laya's published HTTP API
 (`docs/http-api.md` and `README.md` in the laya repository), then checked live the same day: laya 0.5.6 on
 Homebrew's Python 3.12.16 (Apple silicon), served by `scripts/laya-sidecar.sh start --agent`.
