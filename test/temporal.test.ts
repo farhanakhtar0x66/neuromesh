@@ -2,7 +2,7 @@
 // Laya server, and the handoff's pieces. No model calls; Laya is the in-process mock or a closed port.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -682,4 +682,89 @@ test("[F139] Laya is never asked unless an address is configured; temporal-claud
   assert.equal(noAddress.state.status, "finished", noAddress.state.reason);
   assert.equal(laya.requests.length, 0, "laya-gate on, but no address configured");
   assert.ok(!noAddress.events.some((e) => e.type === "laya.decided"));
+});
+
+// ---------------------------------------------------------------------------
+// [F146 cheap-status] [F147 temporal-green-start] [F148 baseline-env] Bad-run report 20261201-093756-42eb: Haiku wrote
+// one markdown file, answered status "split" after 3 model calls, the suite was green at the start and stayed green, and
+// the change was merged as passed.
+
+/** coupledApp with a check that already passes before any change (the suite green at the start). */
+function greenApp(): string {
+  const dir = coupledApp();
+  writeFileSync(join(dir, "check.js"), `const fs=require('fs');if(!fs.readFileSync('src/store.js','utf8').includes('Mutex')){console.error('AssertionError');process.exit(1)}`);
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "green"], { cwd: dir });
+  return dir;
+}
+
+test("[F146] 20261201-093756-42eb: a probe that answers status split is never merged; Opus takes it in a clean room", async () => {
+  const seen: { model?: string; doc: boolean }[] = [];
+  const run = await runTemporal(greenApp(), "Build stage 1 and stage 2 of the decoupled TUI architecture: the protocol doc, the socket bridge and the Rust TUI", (req) => {
+    seen.push({ model: req.model, doc: existsSync(join(req.cwd, "docs/31-ipc-protocol.md")) });
+    if (req.model === HAIKU) {
+      writeLog(req, [{ name: "Bash", input: { command: "sed -n 1,58p src/store.js" } }, { name: "Write", input: { file_path: join(req.cwd, "docs/31-ipc-protocol.md") } }]);
+      mkdirSync(join(req.cwd, "docs"), { recursive: true });
+      writeFileSync(join(req.cwd, "docs/31-ipc-protocol.md"), "# 31 IPC protocol\n\nwire version 1\n");
+      return { structured: { status: "split", summary: "I froze the IPC protocol in docs/31-ipc-protocol.md; I did not build the bridge or the TUI.", notes: "well past one sitting" }, usage: { calls: 3 } };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "import { Mutex } from './mutex.js';\nexport const state = {}; // bridge\n");
+    return report("built it");
+  }, "", {}, loadPreset("temporal-claude-full"));
+  assert.equal(run.state.baseline?.every((r) => r.status === "passed"), true, "the suite was green at the start, as in the bad run");
+  assert.deepEqual(seen.map((s) => s.model), [HAIKU, OPUS], "never merged on the cheap model");
+  assert.equal(seen[1]!.doc, false, "the split probe's edits were discarded");
+  const refused = run.events.find((e) => e.type === "cheap.refused")!;
+  assert.equal(refused.feature, "F146");
+  assert.equal(refused.status, "split");
+  const probe = run.events.find((e) => e.type === "agent.finished" && e.kind === "probe")!;
+  assert.equal(probe.status, "split", "the agent's own status is recorded beside the tool's stop reason");
+  assert.ok(!run.events.some((e) => e.type === "progress.decided"), "F143 never judged it as finished work");
+  assert.equal(run.state.tasks[0]!.temporal!.action, "escalate_opus");
+  assert.match(run.state.tasks[0]!.temporal!.reason ?? "", /status split/);
+  assert.ok(!diffOf(run.state).includes("31-ipc-protocol"), "the doc-only change did not land");
+});
+
+test("[F147] green checks never accept a cheap change to docs alone; a change to code is still judged by F143", async () => {
+  const docsOnly = await runTemporal(greenApp(), "document the store", (req) => {
+    if (req.model === HAIKU) {
+      writeLog(req, [{ name: "Write", input: { file_path: join(req.cwd, "STORE.md") } }]);
+      writeFileSync(join(req.cwd, "STORE.md"), "# the store\n");
+      return { ...report("documented it"), usage: { calls: 2 } };
+    }
+    writeFileSync(join(req.cwd, "src/store.js"), "import { Mutex } from './mutex.js';\nexport const state = {}; // documented\n");
+    return report("done");
+  }, "", {}, loadPreset("temporal-claude-full"));
+  const refused = docsOnly.events.find((e) => e.type === "cheap.refused")!;
+  assert.equal(refused.feature, "F147");
+  assert.equal(refused.why, "green-start");
+  assert.equal(docsOnly.state.tasks[0]!.temporal!.action, "escalate_opus");
+
+  const code = await runTemporal(greenApp(), "make the store versioned", (req) => {
+    if (req.model === HAIKU) {
+      writeLog(req, [{ name: "Edit", input: { file_path: join(req.cwd, "src/store.js") } }]);
+      writeFileSync(join(req.cwd, "src/store.js"), "import { Mutex } from './mutex.js';\nexport const state = {}; // versioned\n");
+      return { ...report("versioned it"), usage: { calls: 3 } };
+    }
+    throw new Error("the solver should not be called");
+  }, "", {}, loadPreset("temporal-claude-full"));
+  assert.equal(code.state.status, "finished", code.state.reason);
+  assert.ok(!code.events.some((e) => e.type === "cheap.refused"));
+  assert.equal(code.state.tasks[0]!.temporal!.action, "continue_cheap");
+  assert.equal(code.state.tasks[0]!.report?.status, "done", "the cheap model's answer is kept as the task's report");
+});
+
+const hasPython3 = spawnSync("python3", ["--version"]).status === 0;
+test("[F148] a check that cannot run before the dependencies are installed is retried after F54 installs them", { skip: !hasPython3 }, async () => {
+  const dir = repo({ "main.py": "print('ok')\n", "neuromesh.json": JSON.stringify({ checks: [{ name: "venv-check", command: "./.venv/bin/python main.py" }] }) });
+  const run = await runTemporal(dir, "print ok", (req) => {
+    if (req.model === HAIKU) {
+      writeLog(req, [{ name: "Edit", input: { file_path: join(req.cwd, "main.py") } }]);
+      writeFileSync(join(req.cwd, "main.py"), "print('ok')  # done\n");
+      return { ...report("done"), usage: { calls: 2 } };
+    }
+    return report("done");
+  }, "", {}, loadPreset("temporal-claude-full"));
+  assert.equal(run.state.baseline?.find((r) => r.name === "venv-check")?.status, "passed", "retried after the .venv was made, not dropped");
+  assert.ok(run.state.checks.some((c) => c.name === "venv-check"), "the check stays for the rest of the run");
+  assert.ok(run.events.some((e) => e.type === "note" && e.feature === "F148"));
 });

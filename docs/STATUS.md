@@ -1049,4 +1049,14 @@ idle timeout, 10-second linger after a final event, one retry on network errors)
     `NEUROMESH_LAYA_URL` set). F145 gives the probe its own limits (5 minutes, 2 without output) after a probe hung
     49 minutes (Tuxemon-3068); a timed-out probe is recorded as `probe.timeout` and escalated. `cascade-claude` stays
     the default until `temporal-claude-full` is judged on real work.
+82. **Bad-run report 20261201-093756-42eb fixed (2026-12-01; F146, F147, F148).** On `temporal-claude-full` Haiku wrote
+    one markdown file, answered status split after 3 model calls, the suite was green at the start, and the change was
+    merged as passed; typecheck was dropped as unavailable. Causes: the temporal cascade never kept the agent's final
+    answer (so its status was ignored and the report said "No report from the agent"); F119's green-start rule covered
+    only the trivial-work merge, not F143's; and the baseline ran two seconds before F54 installed `node_modules`, so
+    `tsc` was not found (the repository does have a `typecheck` script). Now a cheap turn that ends on its own must say
+    done (F146), green checks never accept a cheap change to docs or tests alone (F147), a check unavailable at the
+    baseline is retried after the install (F148), `agent.finished` carries the agent's own status, and the report lists
+    every tier a temporal preset can escalate to. A cheap change to code on green checks is still accepted: every
+    SWE-bench-Live issue starts green, so refusing those would send every task to Opus.
 

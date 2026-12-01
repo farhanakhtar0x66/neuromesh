@@ -20,6 +20,14 @@ export const PROGRESS_CAP = 8;
 /** A test file by its path: a tests/ or spec/ folder, test_*, *_test.*, *.test.*, *.spec.*, conftest.py, tests.py. */
 export const TEST_PATH = /(^|[\\/])(tests?|testing|spec|specs|__tests__)[\\/]|(^|[\\/])test_[^\\/]*$|_tests?\.[A-Za-z]+$|\.(test|spec)\.[A-Za-z]+$|(^|[\\/])(conftest|tests?)\.py$/;
 
+/** [F147 temporal-green-start] A documentation file by its extension. */
+export const DOC_PATH = /\.(md|markdown|rst|adoc)$/i;
+
+/** [F147 temporal-green-start] Does this change touch code: a file that is neither documentation nor a test? */
+export function changesCode(paths: string[]): boolean {
+  return paths.some((p) => !DOC_PATH.test(p) && !TEST_PATH.test(p));
+}
+
 /**
  * Did any of these turns change a file other than a test through an edit tool? Writing tests or a reproduction
  * first is still searching: on SWE-bench-Live the one Opus-solvable failure that an any-edit rule kept on Haiku

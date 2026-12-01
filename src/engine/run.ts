@@ -133,7 +133,7 @@ import { sumTokenFields, tokenFields } from "../usage/tokens.ts";
 import type { TokenFields } from "../usage/tokens.ts";
 import { LayaClient, layaConfig } from "../routing/laya-client.ts";
 import { evaluateGate } from "../routing/laya-policy.ts";
-import { progressGate } from "../routing/progress-gate.ts";
+import { changesCode, progressGate } from "../routing/progress-gate.ts";
 import { buildCleanRoomFactsPacket, buildTrajectoryDigest, parseTrajectory, temporalStateText } from "../routing/handoff.ts";
 import type { CheapTurn } from "../routing/handoff.ts";
 import { isLean, leanBackendOptions, leanFreshDue, leanFreshPrompt, leanTaskPrompt, sessionCalls } from "./lean-runner.ts";
@@ -711,8 +711,22 @@ async function drive(state: RunState, ctx: EngineContext, log: EventLog): Promis
       }
 
       if (state.step === "baseline") {
-        const results = await check(run, state.worktree, "baseline");
+        let results = await check(run, state.worktree, "baseline");
         if (ctx.signal?.aborted) return interrupted();
+        // [F148 baseline-env] A check that cannot run before the project's dependencies are installed (`tsc: command not
+        // found` with typescript only declared in package.json) is retried once F54 has installed them, instead of being
+        // dropped for the whole run. Seen in 20261201-093756-42eb: typecheck dropped 2 s before the install.
+        const unrunnable = results.filter((r) => r.status === "unavailable").map((r) => r.name);
+        if (unrunnable.length > 0 && isOn("baseline-env") && isOn("work-env")) {
+          await optionalAsync(run, "baseline-env", undefined, async () => {
+            await prepareEnv(run, state.worktree, state.prepared ?? []);
+            const again = await check(run, state.worktree, "baseline", state.checks.filter((c) => unrunnable.includes(c.name)));
+            results = results.map((r) => again.find((a) => a.name === r.name) ?? r);
+            const recovered = again.filter((a) => a.status !== "unavailable").map((a) => a.name);
+            if (recovered.length > 0) log.emit("note", { feature: "F148", message: `After installing the project's dependencies these checks run: ${recovered.join(", ")}` });
+          });
+          if (ctx.signal?.aborted) return interrupted();
+        }
         state.baseline = results;
         const missing = results.filter((r) => r.status === "unavailable").map((r) => r.name);
         if (missing.length > 0) {
@@ -1349,6 +1363,9 @@ async function once(run: RunCtx, req: TurnRequest, config: RoleConfig, backend: 
     role: req.role,
     kind: req.kind,
     stop: result.stop,
+    // [F146 cheap-status] The status the agent gave in its answer (done, split, blocked), beside the tool's own stop
+    // reason: a turn that stopped normally may still say the work is not done.
+    ...(isOn("cheap-status") && result.structured && typeof (result.structured as { status?: unknown }).status === "string" ? { status: (result.structured as { status: string }).status } : {}),
     model: record.model,
     durationMs: result.durationMs,
     usage,
@@ -3944,7 +3961,9 @@ function cheapTurnOf(state: RunState, task: TaskState, result: AgentResult | und
   const modified = changed.length > 0 ? (tryGit(task.worktree, "diff", "--cached", "--name-only", "--diff-filter=M", task.base!) ?? "").split("\n").filter(Boolean) : [];
   // [F145 probe-timeout] Out of time, or stopped for printing nothing: the turn did not finish on its own.
   const timedOut = result !== undefined && (result.stop === "timeout" || (result.stop === "error" && /^stalled: /.test(result.detail ?? "")));
-  return { tools, calls: result?.usage.calls ?? attempt?.usage.calls, changedFiles: changed, modifiedFiles: modified, capped: result?.capped, ...(timedOut ? { timedOut } : {}) };
+  // [F146 cheap-status] The status it gave, when it ended on its own (a capped turn has no final answer).
+  const status = result !== undefined && result.stop === "done" && result.capped !== true ? parseReport(result).status : undefined;
+  return { tools, calls: result?.usage.calls ?? attempt?.usage.calls, changedFiles: changed, modifiedFiles: modified, capped: result?.capped, ...(timedOut ? { timedOut } : {}), ...(status ? { status } : {}) };
 }
 
 /** One temporal turn on the task's folder. */
@@ -3981,6 +4000,9 @@ async function temporalTurn(run: RunCtx, task: TaskState, o: { role: Role; confi
     ...(o.deadline !== undefined ? { deadline: o.deadline } : {}),
   });
   healTask(run, task);
+  // [F146 cheap-status] The agent's final answer, as the other modes keep it (its status, summary and notes reach the
+  // run's report). A capped turn gave none.
+  if (isOn("cheap-status") && out.result.stop === "done" && out.result.capped !== true) task.report = parseReport(out.result);
   return out;
 }
 
@@ -4008,6 +4030,24 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
     return undefined;
   };
   /** Starts the clean room, or ends the task here (the breaker): then `{ stop }`, which may hold no stop (the run goes on). */
+  /**
+   * [F146 cheap-status] A cheap turn that ended on its own with a status other than "done" (split, blocked, or no
+   * readable answer). [F147 temporal-green-start] Checks that all passed before any change, and a cheap change that
+   * touches no code (docs or tests only): passing them proves nothing (F119). Seen together in 20261201-093756-42eb.
+   */
+  const cheapRefusal = (): { feature: string; why: string; status?: string; reason: string } | undefined => {
+    const last = t.cheapTurns.at(-1);
+    if (isOn("cheap-status") && last && last.capped !== true && last.timedOut !== true && last.status && last.status !== "done") {
+      const said = last.status === "split" ? "said the request needs splitting" : last.status === "blocked" ? "said it is blocked" : "ended without a readable final answer";
+      return { feature: "F146", why: "status", status: last.status, reason: `the cheap model ${said} (status ${last.status})` };
+    }
+    const files = (task.files ?? []).map((f) => f.path);
+    const green = (state.baseline ?? []).length > 0 && (state.baseline ?? []).every((r) => r.status === "passed");
+    if (isOn("temporal-green-start") && green && files.length > 0 && !changesCode(files)) {
+      return { feature: "F147", why: "green-start", reason: "the checks passed before any change and the cheap model changed no code (only docs or tests), so passing them proves nothing" };
+    }
+    return undefined;
+  };
   const escalate = (action: "escalate_sonnet" | "escalate_opus", reason: string): { stop: Stop | undefined } | undefined => {
     // [F86 escalation-breaker] The expert's clean room counts against the run's escalations like any other; the senior's does not.
     if (action === "escalate_opus" && breakerTripped(state, task)) {
@@ -4080,6 +4120,17 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
         t.reason = "the cheap model's probe ran out of time (probe_timeout)";
         log.emit("probe.timeout", { feature: "F145", task: task.id, calls: lastTurn.calls ?? null, limitMinutes: cfg.probeTimeoutMinutes ?? PROBE_TIMEOUT_MINUTES, idleMinutes: cfg.probeIdleMinutes ?? PROBE_IDLE_MINUTES });
         const stop = escalate(cfg.escalateTo === "senior" ? "escalate_sonnet" : "escalate_opus", t.reason);
+        if (stop) return stop.stop;
+        continue;
+      }
+      // [F146 cheap-status] [F147 temporal-green-start] Work the cheap model's own answer or the baseline disowns is
+      // never accepted, whatever the checks say.
+      const refusal = cheapRefusal();
+      if (refusal) {
+        t.laya = "skipped";
+        t.reason = refusal.reason;
+        log.emit("cheap.refused", { feature: refusal.feature, task: task.id, why: refusal.why, status: refusal.status ?? null, files: (task.files ?? []).length });
+        const stop = escalate(cfg.escalateTo === "senior" ? "escalate_sonnet" : "escalate_opus", refusal.reason);
         if (stop) return stop.stop;
         continue;
       }
@@ -4173,6 +4224,14 @@ async function temporalStep(run: RunCtx, task: TaskState): Promise<Stop | undefi
       const c = await temporalChecks(run, task, `${task.id}-continue`);
       if ("status" in c) return c;
       const capped = t.cheapTurns.at(-1)?.capped === true;
+      const refused = cheapRefusal();
+      if (refused) {
+        t.reason = refused.reason;
+        log.emit("cheap.refused", { feature: refused.feature, task: task.id, why: refused.why, status: refused.status ?? null, files: (task.files ?? []).length });
+        const stop = escalate("escalate_opus", refused.reason);
+        if (stop) return stop.stop;
+        continue;
+      }
       if (c.clean || (state.checks.length === 0 && !c.empty && !c.stubs && !capped)) return merge("the cheap model finished within its extra turns.");
       const stop = escalate("escalate_opus", `the cheap model was granted ${cfg.continueMaxTurns} more turns and the work is still ${state.checks.length > 0 ? "failing" : "unverified"}`);
       if (stop) return stop.stop;

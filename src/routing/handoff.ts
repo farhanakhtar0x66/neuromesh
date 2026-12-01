@@ -48,6 +48,8 @@ export interface CheapTurn {
   capped?: boolean;
   /** [F145 probe-timeout] The turn ran out of time or stalled (no output), so it did not finish on its own. */
   timedOut?: boolean;
+  /** [F146 cheap-status] The status the model gave in its final answer, for a turn that ended on its own. */
+  status?: "done" | "blocked" | "split" | "unknown";
 }
 
 const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);

@@ -329,3 +329,19 @@ test("readEvents skips lines it cannot read and counts them; the timeline never 
   assert.ok(!lines[0]!.includes(KEY) && !lines[0]!.includes(ABS), lines[0]);
   assert.match(lines[0]!, /brief {2}kind=bugfix$/);
 });
+
+test("[F146] the report lists every tier a temporal preset can hand the work to, and the agent's own status", () => {
+  const s = fixtureState("/tmp/none", "/r");
+  s.preset = "temporal-claude-full";
+  s.mode = "solo";
+  s.roles = { worker: [{ backend: "claude", model: "claude-haiku-5-5", effort: "high" }] };
+  s.temporal = { cheap: { backend: "claude", model: "claude-haiku-5-5", effort: "high" }, senior: { backend: "claude", model: "claude-sonnet-5-5", effort: "high" }, expert: { backend: "claude", model: "claude-opus-5-5", effort: "medium" }, probeMaxTurns: 8, trivialMaxTurns: 8, continueMaxTurns: 40, escalateTo: "expert" };
+  s.tasks = [{ ...s.tasks[0]!, report: { status: "split", summary: "I froze the protocol doc only; the bridge and the TUI are not built." } }];
+  const text = buildReport({ state: s, events: [], entry: entryFor(s, () => false), env: environment(), names: [] }).text;
+  assert.match(text, /temporal cheap \(first 8 model calls\): claude claude-haiku-5-5 effort high/);
+  assert.match(text, /temporal senior: claude claude-sonnet-5-5/);
+  assert.match(text, /temporal expert: claude claude-opus-5-5 effort medium/);
+  assert.match(text, /an escalation goes to: the expert/);
+  assert.match(text, /Status: split/);
+  assert.match(text, /froze the protocol doc only/);
+});

@@ -242,7 +242,14 @@ export function buildReport(input: ReportInput, maxBytes = REPORT_MAX_BYTES): Bu
   const failedLines = [...failed].slice(0, 10).map(([id, message]) => `- ${id}: ${oneLine(clean(message), 200)}`);
   if (failed.size > 10) failedLines.push(`- ...and ${failed.size - 10} more`);
 
-  const roles = Object.entries(state.roles).map(([role, chain]) => `- ${role}: ${(chain ?? []).map((c) => [c.backend, c.model, c.effort ? `effort ${c.effort}` : undefined].filter(Boolean).join(" ")).join("  then  ")}`);
+  const named = (c: { backend: string; model?: string; effort?: string }): string => [c.backend, c.model, c.effort ? `effort ${c.effort}` : undefined].filter(Boolean).join(" ");
+  const roles = Object.entries(state.roles).map(([role, chain]) => `- ${role}: ${(chain ?? []).map(named).join("  then  ")}`);
+  // [F146 cheap-status] Under the temporal cascade, every tier the run can hand the work to, not only the first worker.
+  if (state.temporal) {
+    const tc = state.temporal;
+    roles.push(`- temporal cheap (first ${tc.probeMaxTurns} model calls): ${named(tc.cheap)}`, `- temporal senior: ${named(tc.senior)}`, `- temporal expert: ${named(tc.expert)}`);
+    roles.push(`- an escalation goes to: ${tc.escalateTo === "senior" ? "the senior, then the expert if its work fails the checks" : "the expert"}`);
+  }
   const used = entry.models.slice(0, 8).map((m) => `- ${m.model} (${m.tier}; ${m.roles.join(", ")}): ${m.turns} turn${m.turns === 1 ? "" : "s"}, ${count(m.tokens)} tokens, ${m.cost === undefined ? "cost unknown" : `est. $${m.cost.toFixed(m.cost < 0.1 ? 3 : 2)}`}`);
   if (entry.models.length > 8) used.push(`- ...and ${entry.models.length - 8} more`);
 

@@ -1356,6 +1356,33 @@ export const FEATURES: Feature[] = [
     what: "With the temporal cascade (F140). The cheap probe gets a wall-clock deadline (temporal.probeTimeoutMinutes, default 5) and a no-output limit (temporal.probeIdleMinutes, default 2) instead of the run's turn limit; a stall retry happens only inside the deadline. A probe that runs out of time or stalls is recorded as probe.timeout and is not judged: its edits are discarded and the task goes to the solver's clean room (Opus, or Sonnet with escalateTo senior); the backend kills the tool's process group as for any timed-out turn. Before, a timed-out probe counted as one that finished on its own (F143). Seen live: Tuxemon-3068 (2026-11-30), a probe that hung after 3 model calls until the 40-minute turn limit. 40 measured probes took 0.0 to 1.8 minutes. The fault harness hangs the probe in a fifth of its temporal runs. On by default; --disable probe-timeout restores the run's turn limit.",
     optional: true,
   },
+  {
+    id: "F146",
+    key: "cheap-status",
+    name: "The cheap model's own final status counts",
+    added: "2026-12-01",
+    files: ["src/engine/run.ts (temporalTurn, cheapTurnOf, cheapRefusal)", "src/routing/handoff.ts", "src/telemetry/report.ts", "test/support/chaos.ts"],
+    what: "With the temporal cascade (F140). Every temporal turn's final answer is kept as the task's report (status, summary, notes), as the other modes keep it, so the run's report shows it. A cheap turn that ended on its own with a status other than done (split, blocked, or no readable answer) is never accepted, whatever the checks say: the task goes to the solver's clean room (cheap.refused, why status). A capped turn has no final answer and is judged by F143. The bad-run report lists every tier the preset can hand the work to. Seen in 20261201-093756-42eb: Haiku wrote one markdown file, answered status split after 3 model calls, and the change was merged as passed.",
+    optional: true,
+  },
+  {
+    id: "F147",
+    key: "temporal-green-start",
+    name: "Green checks do not accept a cheap change that touches no code",
+    added: "2026-12-01",
+    files: ["src/engine/run.ts (cheapRefusal)", "src/routing/progress-gate.ts (DOC_PATH, changesCode)", "test/support/chaos.ts"],
+    what: "With the temporal cascade (F140), F119's rule on the cheap path: when every check passed before any change and the cheap model's change touches no code (only documentation, .md .markdown .rst .adoc, or test files), passing the checks proves nothing, so the change is not accepted and the task goes to the solver's clean room (cheap.refused, why green-start). A cheap change to code on green checks is still accepted by F143: on SWE-bench-Live every issue starts green, so refusing all of them would make the cascade Opus on every task. Seen in 20261201-093756-42eb (a docs-only change on a suite green at the start).",
+    optional: true,
+  },
+  {
+    id: "F148",
+    key: "baseline-env",
+    name: "A baseline check that cannot run is retried after the dependencies are installed",
+    added: "2026-12-01",
+    files: ["src/engine/run.ts (baseline step)"],
+    what: "A check that is unavailable at the baseline (exit 127: `tsc: command not found` with typescript only declared in package.json) is retried once after F54 has installed the project's dependencies in the run's folder, and dropped only if it still cannot run. Before, it was dropped for the whole run two seconds before the install that would have made it work. Seen in 20261201-093756-42eb (typecheck, `npm run typecheck`). Not a fallback to `npx tsc`, which would download a package or fail the same way.",
+    optional: true,
+  },
 ];
 
 const byAny = new Map<string, Feature>();

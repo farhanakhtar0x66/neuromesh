@@ -194,6 +194,12 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
   // run's turn limit (own dice).
   const probeHangs = withTemporal && dice(seed + 4_242_421).chance(0.2);
   let probeHung = false;
+  // [F146 cheap-status] [F147 temporal-green-start] Seen in a real run (2026-12-01, 20261201-093756-42eb): the probe wrote
+  // one markdown file, answered status "split" within its cap, the suite was green at the start and stayed green, and the
+  // change was merged as passed. A tenth of temporal runs get that probe; another tenth one that says "done" after
+  // changing only a markdown file (own dice).
+  const probeOddity = withTemporal && !probeHangs ? dice(seed + 4_646_461).weighted({ none: 8, split: 1, docsOnly: greenStart ? 4 : 1 }) : "none";
+  let oddProbe = false;
   // [F12 context-packet] [F100 start-here] A fifth of the repositories track a link to a folder and a broken link, which
   // git ls-files lists as paths, as it does a submodule (ansible__molecule-4534: both features crashed with EISDIR). Own dice.
   const awkwardPaths = dice(seed + 2_222_221).chance(0.2);
@@ -673,6 +679,17 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
         // [F145 probe-timeout] The run's first cheap turn (the probe) never answers.
         const hang = probeHangs && !probeHung && request.model === "t-cheap" && request.maxTurns !== undefined;
         if (hang) probeHung = true;
+        // [F146] [F147] The run's first cheap turn writes only a markdown file and ends on its own.
+        if (probeOddity !== "none" && !oddProbe && request.model === "t-cheap" && request.maxTurns !== undefined && request.access === "write") {
+          oddProbe = true;
+          try {
+            put(request.cwd, "NOTES.md", "# notes\nthe protocol, written down\n");
+          } catch {
+            // A damaged folder: the turn still answers.
+          }
+          const out = base({ structured: { status: probeOddity === "split" ? "split" : "done", summary: probeOddity === "split" ? "wrote the protocol doc only; the rest needs splitting" : "documented it" } });
+          return { ...out, capped: false };
+        }
         return base(await Promise.race([hang ? never : Promise.resolve().then(() => act(request, index)), cancelled, timedOut]));
       } finally {
         clearTimeout(timer);
@@ -805,6 +822,15 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
         if (e.edited === true && !logged) broke("the progress gate saw an edit that no cheap turn's log shows");
       }
       if (gateDecided && temporal.laya === "ok") broke("under the progress gate Laya routed the task");
+      // [F146 cheap-status] A cheap turn that said "split" is never accepted. [F147 temporal-green-start] Nor is a change
+      // to docs alone when the checks were green before it started.
+      const greenAtStart = (state.baseline ?? []).length > 0 && (state.baseline ?? []).every((b) => b.status === "passed");
+      if (oddProbe && state.status !== "paused" && !probeHung) {
+        const refusedSplit = probeOddity === "split" && !off.includes("cheap-status");
+        const refusedDocs = probeOddity === "docsOnly" && greenAtStart && !off.includes("temporal-green-start");
+        if ((refusedSplit || refusedDocs) && temporal.action === "continue_cheap" && state.tasks.some((t) => t.status === "passed" && !t.escalated)) broke(refusedSplit ? "the cheap probe said split and its work was accepted" : "a docs-only cheap change was accepted on checks that were green before it started");
+        if (refusedSplit && !events.some((e) => e.type === "cheap.refused" && e.status === "split")) broke("a cheap probe's split status was not recorded");
+      }
       // [F145 probe-timeout] A probe that ran out of time is recorded as such and never kept on the cheap model.
       if (probeHung && !off.includes("probe-timeout") && state.status !== "paused") {
         const timedOut = events.find((e) => e.type === "probe.timeout");
@@ -1115,6 +1141,7 @@ export async function runChaos(seed: number, options: ChaosOptions): Promise<Cha
   for (const e of events) {
     if (e.type === "laya.decided") seen.add(`temporal ${String(e.action)}${e.status === "ok" ? "" : " (laya unavailable)"}${e.advisory ? " (advice)" : ""}`);
     if (e.type === "probe.timeout") seen.add("probe timeout (escalated)");
+    if (e.type === "cheap.refused") seen.add(`cheap refused (${String(e.why)})`);
     if (e.type === "progress.decided") seen.add(`progress ${String(e.action)}${e.edited ? " (edited)" : ""}`);
     if (e.type === "temporal.stage" && e.stage === "cleanroom_reset_done") seen.add("temporal clean room");
   }
